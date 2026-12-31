@@ -8,6 +8,12 @@ import MonitorOSCapture
 // across disconnect, system sleep, or helper termination.
 @MainActor
 final class DesktopSession: NSObject {
+    // This executable lives in ACV.app/Contents/Helpers.
+    private static let resources: Bundle = {
+        let app = URL(fileURLWithPath: CommandLine.arguments[0])
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return Bundle(url: app) ?? .main
+    }()
     private let display: CGDirectDisplayID
     private let transport: MonitorOSAsyncFrameTransport
     private var path: ReturnPath?
@@ -15,7 +21,7 @@ final class DesktopSession: NSObject {
     private var approved = false
     private var pairing: Pairing?
     private let trust = Remembered(sender: true)
-    private let remember = NSButton(checkboxWithTitle: "Remember this iMac on both computers", target: nil, action: nil)
+    private let remember = NSButton(checkboxWithTitle: String(localized: "Remember this iMac on both computers", bundle: DesktopSession.resources), target: nil, action: nil)
     private var panel: NSPanel?
     private var keys = Set<UInt8>()
     private var buttons = Set<UInt8>()
@@ -119,23 +125,23 @@ final class DesktopSession: NSObject {
     }
 
     private func showRequest(_ code: String) {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 212),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240),
                             styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "monitorOS · Allow iMac control?"
+        panel.title = String(localized: "ACV · Allow iMac control?", bundle: DesktopSession.resources)
         panel.level = .floating
         panel.hidesOnDeactivate = false
         let text = NSTextField(wrappingLabelWithString:
-            "Allow keyboard and mouse control only if you started pairing and the iMac shows this same code.")
-        text.frame = NSRect(x: 24, y: 143, width: 372, height: 50)
+            String(localized: "Allow keyboard and mouse control only if you started pairing and the iMac shows this same code.", bundle: DesktopSession.resources))
+        text.frame = NSRect(x: 24, y: 143, width: 452, height: 80)
         let label = NSTextField(labelWithString: code)
         label.font = .monospacedSystemFont(ofSize: 23, weight: .medium)
         label.frame = NSRect(x: 24, y: 103, width: 372, height: 34)
-        let deny = NSButton(title: "Deny", target: self, action: #selector(denyControl))
-        let allow = NSButton(title: "Allow Control", target: self, action: #selector(allowControl))
-        deny.frame = NSRect(x: 154, y: 18, width: 100, height: 34)
-        allow.frame = NSRect(x: 254, y: 18, width: 146, height: 34)
+        let deny = NSButton(title: String(localized: "Deny", bundle: DesktopSession.resources), target: self, action: #selector(denyControl))
+        let allow = NSButton(title: String(localized: "Allow Control", bundle: DesktopSession.resources), target: self, action: #selector(allowControl))
+        deny.frame = NSRect(x: 181, y: 18, width: 120, height: 34)
+        allow.frame = NSRect(x: 301, y: 18, width: 175, height: 34)
         remember.state = .off
-        remember.frame = NSRect(x: 24, y: 64, width: 375, height: 28)
+        remember.frame = NSRect(x: 24, y: 64, width: 452, height: 28)
         for view in [text, label, deny, allow, remember] { panel.contentView?.addSubview(view) }
         self.panel = panel
         panel.center()

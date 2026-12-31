@@ -29,7 +29,7 @@ struct VideoStream {
         while offset < count {
             let n = recv(fd, destination + offset, count - offset, 0)
             if n < 0 && errno == EINTR { continue }
-            guard n > 0 else { throw Failure("Source disconnected") }
+            guard n > 0 else { throw Failure(String(localized: "Source disconnected")) }
             offset += n
         }
     }
@@ -45,7 +45,7 @@ struct VideoStream {
         while true {
             if h[0] == 0x4d4f5350 && h[1] == 0x434d3031 {
                 let n = h[2]
-                guard n > 0, n <= 32768, n % 8 == 0 else { throw Failure("Invalid audio record") }
+                guard n > 0, n <= 32768, n % 8 == 0 else { throw Failure(String(localized: "Invalid audio record")) }
                 var data = Data(count: n)
                 try data.withUnsafeMutableBytes { try read($0.baseAddress!, n) }
                 onAudio?(data)
@@ -66,26 +66,26 @@ struct VideoStream {
               h[7...12] == [5120, 2880, nextRGB ? 0x42475241 : 0x79757666, 1, 10240 * factor, 0],
               h[14] == 0, size > 0, size <= Region.screen.bytes * factor,
               size <= buffer.count, count <= 64 else {
-            throw Failure("Invalid 5K video header")
+            throw Failure(String(localized: "Invalid 5K video header"))
         }
         var regions = [Region]()
         if count == 0 {
             regions = [.screen]
         } else {
-            guard initialized, nextRGB == rgb else { throw Failure("Missing initial full frame") }
+            guard initialized, nextRGB == rgb else { throw Failure(String(localized: "Missing initial full frame")) }
             let table = try words(count * 4)
             for i in stride(from: 0, to: table.count, by: 4) {
                 let r = Region(x: table[i], y: table[i+1], width: table[i+2], height: table[i+3])
                 guard r.x.isMultiple(of: 2), r.width.isMultiple(of: 2),
                       r.width > 0, r.height > 0,
                       r.x + r.width <= 5120, r.y + r.height <= 2880 else {
-                    throw Failure("Invalid 5K region")
+                    throw Failure(String(localized: "Invalid 5K region"))
                 }
                 regions.append(r)
             }
         }
         guard regions.reduce(0, { $0 + $1.bytes }) * factor == size else {
-            throw Failure("Incorrect video payload length")
+            throw Failure(String(localized: "Incorrect video payload length"))
         }
         try read(buffer.baseAddress!, size)
         rgb = nextRGB

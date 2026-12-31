@@ -61,10 +61,10 @@ feed() {
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>monitorOS $role</title>
+    <title>ACV $role</title>
     <sparkle:bundleIdentifier>$bundle</sparkle:bundleIdentifier>
     <item>
-      <title>monitorOS $version</title>
+      <title>ACV $version</title>
       <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
       <sparkle:version>$version</sparkle:version>
       <sparkle:shortVersionString>$version</sparkle:shortVersionString>
@@ -92,10 +92,10 @@ PY
     "$sparkle/bin/sign_update" --account "$account" --verify "$archive" "$signature"
     echo "Verified $role $version ($arch)"
 }
-feed receiver monitorOS-Receiver-Intel.zip "monitorOS Receiver.app" com.monitorOS.receiver x86_64
-feed sender monitorOS-Sender-AppleSilicon.zip monitorOS.app com.monitorOS.controller arm64
+feed receiver ACV-Receiver-Intel.zip "ACV Receiver.app" com.monitorOS.receiver x86_64
+feed sender ACV-Sender-AppleSilicon.zip ACV.app com.monitorOS.controller arm64
 if [[ "$mode" == publish ]]; then
-    gh release create "$tag" -R "$repo" --target "$commit" --latest --title "monitorOS $version" \
-        --notes-file RELEASE.md "$out/monitorOS-Receiver-Intel.zip" "$out/monitorOS-Sender-AppleSilicon.zip" \
+    gh release create "$tag" -R "$repo" --target "$commit" --latest --title "ACV $version" \
+        --notes-file RELEASE.md "$out/ACV-Receiver-Intel.zip" "$out/ACV-Sender-AppleSilicon.zip" \
         "$out/receiver.xml" "$out/sender.xml"
 fi

@@ -15,7 +15,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var video: MTKView!
     private var renderer: Renderer!
-    private let message = NSTextField(labelWithString: "Looking for Thunderbolt Bridge…")
+    private let message = NSTextField(labelWithString: String(localized: "Looking for Thunderbolt Bridge…"))
     private let stats = NSTextField(labelWithString: "")
     private var activity: NSObjectProtocol?
 
@@ -30,31 +30,34 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         let actions = NSMenu()
-        let item = menu.addItem(withTitle: "Receiver", action: nil, keyEquivalent: "")
+        let item = menu.addItem(withTitle: "ACV Receiver", action: nil, keyEquivalent: "")
         item.submenu = actions
-        actions.addItem(withTitle: "Display Information", action: #selector(showInfo),
+        actions.addItem(withTitle: String(localized: "Display Information"), action: #selector(showInfo),
                         keyEquivalent: "i").target = self
-        actions.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
+        actions.addItem(withTitle: String(localized: "Toggle Full Screen"), action: #selector(NSWindow.toggleFullScreen(_:)),
                         keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
-        actions.addItem(withTitle: "Live Performance", action: #selector(toggleStats(_:)),
+        actions.addItem(withTitle: String(localized: "Live Performance"), action: #selector(toggleStats(_:)),
                         keyEquivalent: "p").target = self
-        let login = actions.addItem(withTitle: "Open at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+        let login = actions.addItem(withTitle: String(localized: "Open at Login"), action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        actions.addItem(withTitle: String(localized: "About ACV Receiver"),
+                      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                      keyEquivalent: "").target = NSApp
         #if MONITOROS_UPDATES
         updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-        actions.addItem(withTitle: "Check for Updates…",
+        actions.addItem(withTitle: String(localized: "Check for Updates…"),
                       action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                       keyEquivalent: "").target = updates
         #endif
-        actions.addItem(withTitle: "Quit Receiver", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        actions.addItem(withTitle: String(localized: "Quit ACV Receiver"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = menu
         do {
-            guard let device = MTLCreateSystemDefaultDevice() else { throw Failure("Metal is required") }
+            guard let device = MTLCreateSystemDefaultDevice() else { throw Failure(String(localized: "Metal is required")) }
             renderer = try Renderer(device: device)
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Cannot start monitorOS Receiver"
+            alert.messageText = String(localized: "Cannot start ACV Receiver")
             alert.informativeText = String(describing: error)
             alert.runModal()
             NSApp.terminate(nil)
@@ -64,7 +67,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let rect = NSRect(x: 0, y: 0, width: 960, height: 540)
         window = NSWindow(contentRect: rect, styleMask: [.titled, .resizable, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
-        window.title = "monitorOS Receiver"
+        window.title = "ACV Receiver"
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = .fullScreenPrimary
@@ -141,10 +144,10 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let size = video.drawableSize
         let native = size == CGSize(width: 5120, height: 2880)
         let alert = NSAlert()
-        alert.messageText = renderer.visible ? "5K video · " + renderer.statistics.format : "Waiting for video"
-        alert.informativeText = "Metal output is \(Int(size.width)) × \(Int(size.height)) pixels. " +
-            (native ? "The video maps one-to-one to the drawable." :
-                "For native output, enter full screen and use the default Retina display setting.")
+        alert.messageText = renderer.visible ? "5K · " + renderer.statistics.format : String(localized: "Waiting for video")
+        alert.informativeText = "Metal · \(Int(size.width)) × \(Int(size.height)) px\n" +
+            (native ? String(localized: "Native resolution · one video pixel per output pixel.") :
+                String(localized: "For native output, enter full screen and use the default Retina display setting."))
         alert.beginSheetModal(for: window)
     }
 
@@ -175,7 +178,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         while true {
             do {
                 guard let bridge = Bridge.current() else {
-                    throw Failure("Connect a Thunderbolt cable and enable Thunderbolt Bridge (bridge0)")
+                    throw Failure(String(localized: "Connect a Thunderbolt cable and enable Thunderbolt Bridge (bridge0)"))
                 }
                 try bridge.listenForVideo(status: { notify($0) }) { fd in
                     attach(ReturnPath(fd))

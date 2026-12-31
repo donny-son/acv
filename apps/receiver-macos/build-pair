@@ -11,8 +11,8 @@ fi
 updates=(-Xswiftc -DMONITOROS_UPDATES -Xswiftc -F -Xswiftc "$sparkle"
          -Xlinker -F -Xlinker "$sparkle" -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 out="${MONITOROS_OUT:-$PWD/dist}"
-receiver="$out/monitorOS Receiver.app"
-sender="$out/monitorOS.app"
+receiver="$out/ACV Receiver.app"
+sender="$out/ACV.app"
 build() {
     local path=$1 binary=$2 destination=$3
     shift 3
@@ -38,6 +38,9 @@ bundle() {
         codesign "${signflags[@]}" "$nested/Updater.app"
         codesign "${signflags[@]}" "$framework"
     fi
+    cp ../../LICENSE "$1/Contents/Resources/monitorOS-LICENSE.txt"
+    cp ../../THIRD_PARTY_NOTICES.md "$1/Contents/Resources/THIRD_PARTY_NOTICES.md"
+    ./localize "$role" "$1/Contents/Resources"
     cp "$sparkle/LICENSE" "$1/Contents/Resources/Sparkle-LICENSE.txt"
     cp "$2" "$1/Contents/Info.plist"
     plutil -replace SUFeedURL -string "https://github.com/donny-son/imac-27-monitor/releases/latest/download/$role.xml" "$plist"
@@ -48,7 +51,13 @@ bundle() {
     plutil -replace SUAllowsPackageUpdates -bool NO "$plist"
     plutil -replace SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
     plutil -replace SUScheduledCheckInterval -integer 14400 "$plist"
-    cp ../controller-macos/Packaging/monitorOS.icns "$1/Contents/Resources/"
+    local name="ACV"
+    if [[ "$role" == receiver ]]; then name="ACV Receiver"; fi
+    plutil -replace CFBundleName -string "$name" "$plist"
+    plutil -replace CFBundleDisplayName -string "$name" "$plist"
+    plutil -replace CFBundleDevelopmentRegion -string en "$plist"
+    plutil -replace CFBundleIconFile -string ACV.icns "$plist"
+    cp Branding/ACV.icns "$1/Contents/Resources/"
     plutil -replace CFBundleVersion -string "$version" "$1/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string "$version" "$1/Contents/Info.plist"
 }
@@ -60,7 +69,7 @@ bundle "$receiver" Info.plist receiver
 build . Receiver "$receiver/Contents/MacOS" --arch x86_64 "${updates[@]}"
 lipo -verify_arch x86_64 "$receiver/Contents/MacOS/Receiver"
 sign "$receiver"
-ditto -c -k --keepParent "$receiver" "$out/monitorOS-Receiver-Intel.zip"
+ditto -c -k --keepParent "$receiver" "$out/ACV-Receiver-Intel.zip"
 
 bundle "$sender" ../controller-macos/Packaging/Info.plist sender
 mkdir -p "$sender/Contents/Helpers"
@@ -71,4 +80,5 @@ build ../controller-macos monitoros-controller "$sender/Contents/MacOS" -Xswiftc
 sign "$sender/Contents/Helpers/monitoros-helper"
 sign "$sender"
 "$sender/Contents/Helpers/monitoros-helper" --self-test
-ditto -c -k --keepParent "$sender" "$out/monitorOS-Sender-AppleSilicon.zip"
+ditto -c -k --keepParent "$sender" "$out/ACV-Sender-AppleSilicon.zip"
+./Localization/check "$receiver" "$sender"

@@ -39,9 +39,9 @@ final class Input: NSObject {
             banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             banner.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.85)
         ])
-        menu.insertItem(withTitle: "Pair or Resume Input", action: #selector(toggle),
+        menu.insertItem(withTitle: String(localized: "Pair or Resume Input"), action: #selector(toggle),
                         keyEquivalent: "k", at: 0).target = self
-        menu.addItem(withTitle: "Forget Paired Mac", action: #selector(forget), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "Forget Paired Mac"), action: #selector(forget), keyEquivalent: "").target = self
         NotificationCenter.default.addObserver(self, selector: #selector(pause),
             name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(pause),
@@ -62,16 +62,16 @@ final class Input: NSObject {
 
     @objc private func forget() {
         pause()
-        guard trust.forget() else { show("Could not delete the Keychain item."); return }
+        guard trust.forget() else { show(String(localized: "Could not delete the Keychain item.")); return }
         authorized = false
         pairing = nil
         channel = nil
-        show("Pairing removed. Press ⌘K to pair again.")
+        show(String(localized: "Pairing removed. Press ⌘K to pair again."))
     }
 
     func hint() {
         if let saved = trust.load(), path != nil { begin(saved); return }
-        if path != nil && !active && pairing == nil { show("Press ⌘K here to pair the iMac keyboard and mouse") }
+        if path != nil && !active && pairing == nil { show(String(localized: "Press ⌘K here to pair the iMac keyboard and mouse")) }
     }
 
     private func show(_ text: String, persistent: Bool = false) {
@@ -87,7 +87,7 @@ final class Input: NSObject {
     }
 
     @objc private func toggle() {
-        guard path != nil, !view.isHidden else { show("Connect the 5K display first."); return }
+        guard path != nil, !view.isHidden else { show(String(localized: "Connect the 5K display first.")); return }
         if active { pause(); return }
         if authorized { start(); return }
         guard pairing == nil else { return }
@@ -97,12 +97,12 @@ final class Input: NSObject {
     private func begin(_ key: Pairing) {
         guard let path else { return }
         pairing = key
-        show("Waiting for the MacBook…", persistent: true)
+        show(String(localized: "Waiting for the MacBook…"), persistent: true)
         do { try path.sendRecord(key.hello) } catch { attach(nil); return }
         DispatchQueue.main.asyncAfter(deadline: .now()+65) { [weak self] in
             guard let self, self.pairing?.hello == key.hello else { return }
             self.pairing = nil
-            self.show("Pairing timed out. Press ⌘K to retry.")
+            self.show(String(localized: "Pairing timed out. Press ⌘K to retry."))
         }
     }
 
@@ -113,11 +113,11 @@ final class Input: NSObject {
                 let link = try pairing.connect(record, sender: false)
                 guard !pairing.hasPin || pairing.recognizes(link) else {
                     self.pairing = nil
-                    show("Mac identity changed. Verify the Mac before choosing Forget Paired Mac.", persistent: true)
+                    show(String(localized: "Mac identity changed. Verify the Mac before choosing Forget Paired Mac."), persistent: true)
                     return
                 }
                 channel = link
-                show("Compare on MacBook   " + link.code + "   ·   Approve only if identical", persistent: true)
+                show(String(format: String(localized: "Compare with the MacBook · %@ · Approve only if identical"), link.code), persistent: true)
             } else if let channel {
                 let result = try channel.open(record)
                 self.pairing = nil
@@ -125,17 +125,17 @@ final class Input: NSObject {
                 if authorized {
                     if result.code == 1 && !pairing.recognizes(channel) &&
                         !trust.save(pairing, peer: channel.peer) {
-                        show("Paired for this session. Keychain save failed. Press ⌘K to start.")
+                        show(String(localized: "Paired for this session. Keychain save failed. Press ⌘K to start."))
                     } else {
-                        show("Paired · ⌘K to control the MacBook · Control–Option–Esc to release")
+                        show(String(localized: "Paired · ⌘K to control the MacBook · Control–Option–Esc to release"))
                     }
                 } else {
-                    show("Control unavailable. Check Accessibility on the MacBook, then press ⌘K.", persistent: true)
+                    show(String(localized: "Control unavailable. Check Accessibility on the MacBook, then press ⌘K."), persistent: true)
                 }
             }
         } catch {
             attach(nil)
-            show("Pairing failed. Reconnect the display.")
+            show(String(localized: "Pairing failed. Reconnect the display."))
         }
     }
 
@@ -183,11 +183,11 @@ final class Input: NSObject {
     private func start() {
         guard window.isKeyWindow, !active, authorized, window.attachedSheet == nil else { return }
         guard installKeyboard() else {
-            show("Allow Receiver in Accessibility on this iMac, then press ⌘K again.", persistent: true)
+            show(String(localized: "Allow ACV Receiver in Accessibility on this iMac, then press ⌘K again."), persistent: true)
             return
         }
         active = true
-        show("Controlling MacBook   ·   Control–Option–Esc to release")
+        show(String(localized: "Controlling MacBook · Control–Option–Esc to release"))
         NSCursor.hide()
         let mask: NSEvent.EventTypeMask = [.mouseMoved,.scrollWheel,
             .leftMouseDown,.leftMouseUp,.leftMouseDragged,.rightMouseDown,.rightMouseUp,
@@ -219,7 +219,7 @@ final class Input: NSObject {
         keys = Keyboard()
         NSCursor.unhide()
         send(Packet(.pause))
-        show("Local input   ·   ⌘K to resume")
+        show(String(localized: "Local input · ⌘K to resume"))
     }
 
     private func send(_ packet: Packet) {
@@ -229,7 +229,7 @@ final class Input: NSObject {
             self.path = nil
             pause()
             authorized = false
-            show("Input disconnected")
+            show(String(localized: "Input disconnected"))
         }
     }
 

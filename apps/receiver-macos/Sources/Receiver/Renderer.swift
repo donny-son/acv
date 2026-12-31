@@ -40,13 +40,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         layout.storageMode = .private
         layout.usage = .shaderRead
         guard let texture = device.makeTexture(descriptor: layout),
-              let queue = device.makeCommandQueue() else { throw Failure("Metal unavailable") }
+              let queue = device.makeCommandQueue() else { throw Failure(String(localized: "Metal unavailable")) }
         self.device = device
         self.texture = texture
         self.queue = queue
         buffers = try (0..<2).map { _ in
             guard let buffer = device.makeBuffer(length: Region.screen.bytes * 2, options: .storageModeShared)
-            else { throw Failure("Cannot allocate video buffers") }
+            else { throw Failure(String(localized: "Cannot allocate video buffers")) }
             return buffer
         }
         let lib = try device.makeLibrary(source: Self.source, options: nil)
@@ -75,12 +75,12 @@ final class Renderer: NSObject, MTKViewDelegate {
                 desc.storageMode = .private
                 desc.usage = .shaderRead
                 guard let replacement = device.makeTexture(descriptor: desc) else {
-                    throw Failure("Cannot allocate display texture")
+                    throw Failure(String(localized: "Cannot allocate display texture"))
                 }
                 target = replacement
             }
             guard let command = queue.makeCommandBuffer(), let blit = command.makeBlitCommandEncoder()
-            else { throw Failure("Cannot upload video") }
+            else { throw Failure(String(localized: "Cannot upload video")) }
             var offset = 0
             for r in regions {
                 blit.copy(from: buffer, sourceOffset: offset, sourceBytesPerRow: r.width * 2 * factor,

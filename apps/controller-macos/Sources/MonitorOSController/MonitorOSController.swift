@@ -163,7 +163,7 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
                     UserDefaults.standard.set(UUID().uuidString, forKey: "forgetRequest")
                 } else {
                     let alert = NSAlert()
-                    alert.messageText = "Could not remove the iMac from Keychain"
+                    alert.messageText = String(localized: "Could not remove the iMac from Keychain")
                     alert.runModal()
                 }
             }
@@ -198,15 +198,11 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
             ac = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == "AC Power"
         }
         let alert = NSAlert()
-        if virtual == nil { alert.messageText = "Connect the 5K display first" }
-        else if !ac { alert.messageText = "Connect the MacBook to power" }
-        else if sleep == false { alert.messageText = "macOS currently permits closed-lid use" }
-        else { alert.messageText = "Closing the lid may put this Mac to sleep" }
-        alert.informativeText = """
-        Pair input before closing the lid. Press ⌘K on the iMac, compare both codes and approve on this Mac. Press ⌘K again on the iMac to start control.
-
-        Keep power connected. If the image stops, reopen the lid and wait for reconnection.
-        """
+        if virtual == nil { alert.messageText = String(localized: "Connect the 5K display first.") }
+        else if !ac { alert.messageText = String(localized: "Connect the MacBook to power") }
+        else if sleep == false { alert.messageText = String(localized: "macOS currently permits closed-lid use") }
+        else { alert.messageText = String(localized: "Closing the lid may put this Mac to sleep") }
+        alert.informativeText = String(localized: "Before closing the lid, press ⌘K on the iMac. Compare the codes, approve on this Mac, then press ⌘K again. Keep power connected. If the image freezes, reopen the lid.")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -217,31 +213,34 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
 
         #if MONITOROS_VIDEO_ONLY
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "monitorOS")
-        item.button?.toolTip = "monitorOS · 5K sender"
+        item.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "ACV")
+        item.button?.toolTip = String(localized: "ACV · 5K sender")
         let menu = NSMenu()
-        menu.addItem(withTitle: "monitorOS · Thunderbolt Bridge", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "ACV · Thunderbolt Bridge", action: nil, keyEquivalent: "")
         UserDefaults.standard.set(false, forKey: "mirrorAudio")
-        for (name, key) in [("Full RGB · 4:4:4", "fullRGB"), ("Mirror System Audio to iMac", "mirrorAudio")] {
+        for (name, key) in [(String(localized: "Full RGB · 4:4:4"), "fullRGB"), (String(localized: "Mirror System Audio to iMac"), "mirrorAudio")] {
             let option = menu.addItem(withTitle: name, action: #selector(switchStream(_:)), keyEquivalent: "")
             option.target = self
             option.representedObject = key
             option.state = UserDefaults.standard.bool(forKey: key) ? .on : .off
         }
         menu.addItem(.separator())
-        let launch = menu.addItem(withTitle: "Open at Login", action: #selector(login(_:)), keyEquivalent: "")
+        let launch = menu.addItem(withTitle: String(localized: "Open at Login"), action: #selector(login(_:)), keyEquivalent: "")
         launch.target = self
         launch.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(withTitle: "Forget Paired iMac", action: #selector(forgetInput), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Clamshell & Input…", action: #selector(showDesktopStatus),
+        menu.addItem(withTitle: String(localized: "Forget Paired iMac"), action: #selector(forgetInput), keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "Clamshell & Input…"), action: #selector(showDesktopStatus),
                      keyEquivalent: "").target = self
+        menu.addItem(withTitle: String(localized: "About ACV"),
+                      action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                      keyEquivalent: "").target = NSApp
         #if MONITOROS_UPDATES
         updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-        menu.addItem(withTitle: "Check for Updates…",
+        menu.addItem(withTitle: String(localized: "Check for Updates…"),
                       action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
                       keyEquivalent: "").target = updates
         #endif
-        menu.addItem(withTitle: "Quit monitorOS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: String(localized: "Quit ACV"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
         #else
@@ -486,12 +485,17 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
+        #if MONITOROS_VIDEO_ONLY
+        alert.messageText = String(localized: "Allow Screen Recording for ACV")
+        alert.informativeText = String(localized: "ACV needs Screen Recording permission to send the virtual display to your iMac. Streaming starts automatically once you allow access.")
+        #else
         alert.messageText = "Allow Screen Recording for monitorOS"
         alert.informativeText =
             "monitorOS needs Screen Recording access to send the virtual display to your iMac. " +
             "monitorOS stays open quietly and will start streaming as soon as permission is available."
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Later")
+        #endif
+        alert.addButton(withTitle: String(localized: "Open System Settings"))
+        alert.addButton(withTitle: String(localized: "Later"))
 
         if alert.runModal() == .alertFirstButtonReturn,
            let url = URL(

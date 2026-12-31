@@ -11,17 +11,17 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/apps"
-for app in "monitorOS Receiver.app" monitorOS.app; do
+for app in "ACV Receiver.app" ACV.app; do
     ditto "$out/$app" "$tmp/apps/$app"
 done
 ditto -c -k "$tmp/apps" "$tmp/notarize.zip"
 xcrun notarytool submit "$tmp/notarize.zip" "${auth[@]}" --wait --output-format json >"$out/notarization.json"
 cat "$out/notarization.json"
 [[ "$(plutil -extract status raw "$out/notarization.json")" == Accepted ]]
-for app in "monitorOS Receiver.app" monitorOS.app; do
+for app in "ACV Receiver.app" ACV.app; do
     xcrun stapler staple "$out/$app"
     xcrun stapler validate "$out/$app"
     spctl -a -t exec -vv "$out/$app"
 done
-ditto -c -k --keepParent "$out/monitorOS Receiver.app" "$out/monitorOS-Receiver-Intel.zip"
-ditto -c -k --keepParent "$out/monitorOS.app" "$out/monitorOS-Sender-AppleSilicon.zip"
+ditto -c -k --keepParent "$out/ACV Receiver.app" "$out/ACV-Receiver-Intel.zip"
+ditto -c -k --keepParent "$out/ACV.app" "$out/ACV-Sender-AppleSilicon.zip"

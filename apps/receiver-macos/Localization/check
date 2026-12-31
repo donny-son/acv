@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Ensure the app UI, macOS resources and credit pages agree in every language."""
+import pathlib, plistlib, re, sys
+root = pathlib.Path(__file__).resolve().parents[1]
+rows = [r.split("|") for r in (root/"Localization/messages.txt").read_text().splitlines()]
+languages = rows.pop(0)
+assert languages == ["en","ko","ja","zh-Hans","fr","de","es"]
+sources = [*root.glob("Sources/Receiver/*.swift"),
+           root.parent/"controller-macos/Sources/MonitorOSController/MonitorOSController.swift",
+           root.parent/"helper-macos/Sources/MonitorOSHelper/DesktopSession.swift"]
+used = {key for path in sources for key in re.findall(r'String\(localized: "([^"]+)"',path.read_text())}
+expected = {r[0] for r in rows if not r[0].startswith("@")}
+assert used == expected, used ^ expected
+for app in sys.argv[1:]:
+    resources = pathlib.Path(app)/"Contents/Resources"
+    assert (resources/"monitorOS-LICENSE.txt").read_bytes() == (root.parents[1]/"LICENSE").read_bytes()
+    for lang in languages:
+        folder = resources/(lang+".lproj")
+        strings = plistlib.loads((folder/"Localizable.strings").read_bytes())
+        assert set(strings) == expected
+        assert plistlib.loads((folder/"InfoPlist.strings").read_bytes())["NSLocalNetworkUsageDescription"]
+        credits = (folder/"Credits.html").read_text()
+        assert "Eriskhan Geshaev" in credits and "github.com/eriskhan/monitorOS" in credits
+    print(f"{app}: {len(used)} messages in {len(languages)} languages, license and credits verified")

@@ -1,12 +1,20 @@
-# monitorOS Receiver for Intel iMac
+# ACV Receiver for Intel iMac
 
 This experimental pair extends a Mac desktop onto a 27-inch 5K iMac running macOS 13 or later. It targets iMac20,1 and keeps macOS on both computers. The Intel receiver uses Metal. The sender uses the existing monitorOS virtual display and ScreenCaptureKit helper.
 
+ACV is an independent fork of [monitorOS](https://github.com/eriskhan/monitorOS) by **Eriskhan Geshaev**. Original code © 2026 Eriskhan Geshaev, distributed under the [MIT License](../../LICENSE).
+
+## Languages
+
+ACV and ACV Receiver follow each Mac’s language preference independently. To override it, choose System Settings → General → Language & Region → Applications, add the app, choose a language and reopen it. The available languages are English, 한국어, 日本語, 简体中文, Français, Deutsch and Español. The MacBook’s input source still determines the keyboard layout.
+
+To contribute translations, edit [Localization/messages.txt](Localization/messages.txt). The first column is the English source key. The other columns follow the header. Preserve format placeholders and shortcuts. The build compiles native language folders, checks the UI strings against the source and verifies credits in each bundle.
+
 ## Install and update
 
-On each computer, download its ZIP directly from the [latest stable release](https://github.com/donny-son/imac-27-monitor/releases/latest). Use **monitorOS-Sender-AppleSilicon.zip** on the Apple Silicon Mac and **monitorOS-Receiver-Intel.zip** on the Intel iMac. Quit both old apps and put each extracted app in Applications. Launch them there. macOS may ask for permissions again because the preview builds were ad hoc signed.
+On each computer, download its ZIP directly from the [latest stable release](https://github.com/donny-son/imac-27-monitor/releases/latest). Use **ACV-Sender-AppleSilicon.zip** on the Apple Silicon Mac and **ACV-Receiver-Intel.zip** on the Intel iMac. Quit both old apps and put each extracted app in Applications. Launch them there. macOS may ask for permissions again because the preview builds were ad hoc signed.
 
-Version 0.2.0 is the first build with automatic updates. Both apps use [Sparkle](https://sparkle-project.org/) to check GitHub every four hours while running. Downloads happen in the background. Quit and reopen each app to finish a staged update, or choose **Check for Updates…** in the sender status menu and the receiver application menu. Use Control–Option–Esc on the receiver first to release remote input. The apps update independently. If you update one manually, check the other as well.
+If you have monitorOS 0.2.0, use **Check for Updates…** on both Macs to upgrade in place. ACV keeps the previous bundle IDs and update feeds. Both apps use [Sparkle](https://sparkle-project.org/) to check GitHub every four hours while running. Downloads happen in the background. Quit and reopen each app to finish a staged update, or choose **Check for Updates…** in the sender status menu and the receiver application menu. Use Control–Option–Esc on the receiver first to release remote input. The apps update independently. If you update one manually, check the other as well.
 
 ## Build on the source Mac
 
@@ -27,9 +35,9 @@ The script produces a sender for the build Mac and a zipped Intel receiver in `a
 
 ## Connect
 
-1. Copy `monitorOS-Receiver-Intel.zip` to the iMac and unzip it. Open **monitorOS Receiver** there.
+1. Copy `ACV-Receiver-Intel.zip` to the iMac and unzip it. Open **ACV Receiver** there.
 2. Connect a 40 Gbps Thunderbolt 3 or 4 cable directly between the Macs. Enable Thunderbolt Bridge in Network settings on both. This version expects IPv6 link-local addressing on `bridge0`. It does not use Wi-Fi. Use only a trusted direct link. Video and mirrored audio have no authentication or encryption. Input uses a separate encrypted channel on the same connection.
-3. Open `monitorOS.app` on the source Mac. Allow Local Network and Screen Recording when prompted. If macOS requests a restart of the app, quit from the two-display menu bar icon and reopen it. Allow incoming connections on the iMac if prompted.
+3. Open `ACV.app` on the source Mac. Allow Local Network and Screen Recording when prompted. If macOS requests a restart of the app, quit from the two-display menu bar icon and reopen it. Allow incoming connections on the iMac if prompted.
 4. In Displays on the source Mac, arrange the virtual display as an extended desktop. Drag a window across. The iMac enters full screen on the first frame. The iMac keyboard and mouse stay local until you enable control.
 5. With control released, press ⌘I on the iMac to check the Metal output. For 5120 × 2880 use the default Retina setting on the iMac (2560 × 1440 logical points at 2×). Control-Command-F toggles full screen. Command-Q closes the receiver. Quit the sender from its menu bar icon to release the virtual display.
 
@@ -37,7 +45,7 @@ The script produces a sender for the build Mac and a zipped Intel receiver in `a
 
 1. Use the updated apps on both computers. In the receiver, press **⌘K** on the iMac keyboard. The receiver shows a code above the video.
 2. Compare all three groups with the MacBook approval panel. If they match and you started the request, click **Allow Control** with the MacBook trackpad. If prompted, grant Accessibility access to the sender on the MacBook. If permission was pending, repeat pairing after approval. Deny any unexpected request.
-3. Press **⌘K** on the iMac again to start. Allow **monitorOS Receiver** in Privacy & Security → Accessibility on the iMac, then press **⌘K** again. The receiver intercepts keyboard shortcuts including **⌘Space** before local app dispatch while its window has focus. Try typing in an empty document, dragging a window, scrolling, and using a shortcut. Focus stays with the active app on the MacBook until you click another window.
+3. Press **⌘K** on the iMac again to start. Allow **ACV Receiver** in Privacy & Security → Accessibility on the iMac, then press **⌘K** again. The receiver intercepts keyboard shortcuts including **⌘Space** before local app dispatch while its window has focus. Try typing in an empty document, dragging a window, scrolling, and using a shortcut. Focus stays with the active app on the MacBook until you click another window.
 4. **Control–Option–Esc** on the iMac releases control. Switching away from the receiver also pauses it. Press **⌘K** to resume. Quit the sender to end the session.
 
 The receiver handles events only while its window is active. Some macOS shortcuts, gestures and media keys stay local. Keyboard events use hardware key codes and the MacBook keyboard layout. The virtual display is the pointer target. A heartbeat timeout releases held keys and buttons. Pairing uses a comparison code and authenticated input encryption. Each session uses fresh key material. Anything visible on the desktop can still appear in the unencrypted video.

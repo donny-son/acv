@@ -29,7 +29,7 @@ struct Bridge {
 
     func listenForVideo(status: (String) -> Void, receive: (Int32) throws -> Void) throws {
         let server = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP)
-        guard server >= 0 else { throw Failure("Cannot create video socket") }
+        guard server >= 0 else { throw Failure(String(localized: "Cannot create video socket")) }
         defer { close(server) }
         var interface = index, yes: Int32 = 1
         var local = address
@@ -39,14 +39,14 @@ struct Bridge {
               withUnsafePointer(to: &local, { p in
                   p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, length) }
               }) == 0, listen(server, 1) == 0 else {
-            throw Failure("Cannot listen on bridge0 port 5202 — " + String(cString: strerror(errno)))
+            throw Failure(String(localized: "Cannot listen on bridge0 port 5202") + " · " + String(cString: strerror(errno)))
         }
         var service: DNSServiceRef?
         let result = DNSServiceRegister(&service, 0, index, nil, "_monitoros._tcp", "local.",
                                         nil, local.sin6_port, 0, nil, nil, nil)
-        guard result == 0, let service else { throw Failure("Bonjour failed (\(result))") }
+        guard result == 0, let service else { throw Failure(String(localized: "Bonjour failed") + " (\(result))") }
         defer { DNSServiceRefDeallocate(service) }
-        status("Waiting for monitorOS on Thunderbolt Bridge")
+        status(String(localized: "Waiting for ACV on Thunderbolt Bridge"))
         var event = pollfd(fd: server, events: Int16(POLLIN), revents: 0)
         while let current = Self.current(), current.index == index,
               memcmpAddress(current.address.sin6_addr, address.sin6_addr) {
@@ -61,9 +61,9 @@ struct Bridge {
             setsockopt(client, IPPROTO_TCP, TCP_KEEPALIVE, &seconds, 4)
             setsockopt(client, IPPROTO_TCP, TCP_KEEPINTVL, &seconds, 4)
             setsockopt(client, IPPROTO_TCP, TCP_KEEPCNT, &seconds, 4)
-            status("Connected · waiting for the first 5K frame")
+            status(String(localized: "Connected · waiting for the first 5K frame"))
             do { try receive(client) }
-            catch { status("\(error) · waiting for reconnection") }
+            catch { status(String(format: String(localized: "%@ · waiting for reconnection"), String(describing: error))) }
         }
     }
 

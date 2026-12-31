@@ -51,11 +51,11 @@ final class Statistics {
                 delay = 0
                 audio = false
             }
-            let latency = presented == 0 ? "—" : String(format: "%.1f ms", 1000 * delay / Double(presented))
-            let rates = String(format: "%.0f in · %.0f shown fps   %.2f Gb/s",
+            let latency = presented == 0 ? "—" : String(format: "%.1f ms", locale: Locale.current, 1000 * delay / Double(presented))
+            let rates = String(format: String(localized: "%.0f in · %.0f shown fps   %.2f Gb/s"), locale: Locale.current,
                               Double(received)/duration, Double(presented)/duration, Double(bytes)*8e-9/duration)
             return "  5K   " + (rgb ? "RGB 4:4:4" : "YUV 4:2:2") + "   " + rates +
-                "   RX → screen " + latency + (audio ? "   Stereo  " : "  ")
+                "   " + String(localized: "RX → screen") + " " + latency + (audio ? "   " + String(localized: "Stereo") + "  " : "  ")
         }
     }
 }

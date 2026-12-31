@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Compile the translation table to native bundle resources for both roles."""
+import html
+import pathlib
+import plistlib
+import re
+import sys
+
+root = pathlib.Path(__file__).resolve().parent
+role, dest = sys.argv[1:]
+assert role in ("sender", "receiver")
+rows = [line.split("|") for line in (root / "Localization/messages.txt").read_text().splitlines()]
+languages = rows.pop(0)
+english = {
+    "@sender": "Find your iMac on Thunderbolt Bridge.",
+    "@receiver": "Receive the extended desktop from your Mac over Thunderbolt Bridge.",
+    "@tagline": "Better with age.",
+    "@credit": "An independent fork of monitorOS, created by Eriskhan Geshaev.",
+}
+keys = set()
+for row in rows:
+    key = row[0]
+    assert len(row) == len(languages) and all(row) and key not in keys, key
+    keys.add(key)
+    for translation in row[1:]:
+        assert re.findall(r"%[.0-9]*[@fd]", translation) == re.findall(r"%[.0-9]*[@fd]", key), key
+for index, language in enumerate(languages):
+    folder = pathlib.Path(dest) / (language + ".lproj")
+    folder.mkdir(parents=True, exist_ok=True)
+    entries = {r[0]: r[index] if index else english.get(r[0], r[0]) for r in rows}
+    def write(name, values):
+        (folder / name).write_bytes(plistlib.dumps(values, fmt=plistlib.FMT_BINARY))
+    write("Localizable.strings", {k: v for k, v in entries.items() if not k.startswith("@")})
+    write("InfoPlist.strings", {"NSLocalNetworkUsageDescription": entries["@" + role]})
+    credit = html.escape(entries["@credit"]).replace("monitorOS", '<a href="https://github.com/eriskhan/monitorOS">monitorOS</a>')
+    credit = credit.replace("Eriskhan Geshaev", "<strong>Eriskhan Geshaev</strong>")
+    page = (root / "Credits.html").read_text().replace('lang="en"', f'lang="{language}"')
+    page = page.replace("{{credit}}", credit).replace("{{tagline}}", html.escape(entries["@tagline"]))
+    (folder / "Credits.html").write_text(page)
