@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 388" width="1000" height="388">
+  <title>Direct Thunderbolt connection from ACV on an Apple Silicon Mac to ACV Receiver on an Intel iMac</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ffaf51"/><stop offset="1" stop-color="#ffe6a2"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="0" y2="1">
+      <stop stop-color="#aaa6a4"/><stop offset="1" stop-color="#edeae4"/>
+    </linearGradient>
+    <g id="desktop">
+      <rect width="384" height="216" fill="url(#sky)"/>
+      <circle cx="266" cy="82" r="45" fill="#fff4cc"/>
+      <path d="M0 100Q84 51 195 116T384 79V216H0" fill="#ef7d34"/>
+      <path d="M0 147C122 200 203 44 384 132V216H0" fill="#b84120"/>
+      <path d="M0 131C83 109 194 240 384 143V216H0" fill="#652c28"/>
+      <path d="M0 174Q94 144 192 190T384 163V216H0" fill="#381f25"/>
+    </g>
+  </defs>
+  <rect width="1000" height="388" rx="24" fill="#fff5df"/>
+  <g fill="#2c2223">
+    <path d="M694 240h72l8 42 25 4v5H661v-5l25-4Z" fill="url(#metal)"/>
+    <rect x="524" y="23" width="412" height="257" rx="13"/>
+    <use xlink:href="#desktop" x="538" y="37"/>
+    <g transform="translate(580 72)">
+      <rect x="2" y="5" width="189" height="134" rx="8" fill="#321420" opacity=".2"/>
+      <rect width="189" height="134" rx="8" fill="#fffcf4"/>
+      <circle cx="12" cy="11" r="4" fill="#ee6143"/><circle cx="24" cy="11" r="4" fill="#ffbc32"/><circle cx="36" cy="11" r="4" fill="#64af78"/>
+      <rect x="12" y="25" width="48" height="96" rx="5" fill="#f6e8d6"/>
+      <path d="M73 37h78M73 54h101M73 70h85M73 86h98M73 102h65" stroke="#c1a79b" stroke-width="6"/>
+    </g>
+    <path d="M524 253h412v14q0 13-13 13H537q-13 0-13-13" fill="#cecbc8"/>
+    <circle cx="730" cy="30" r="2" fill="#69646a"/>
+    <rect x="66" y="99" width="304" height="185" rx="12"/>
+    <use xlink:href="#desktop" transform="translate(74 107) scale(.75 .7685)"/>
+    <path d="M195 104h46v6q0 5-5 5h-36q-5 0-5-5" />
+    <path d="M36 277h364q-3 14-24 14H60q-21 0-24-14" fill="url(#metal)"/>
+    <path d="M190 277h56l-5 4h-46Z" fill="#9a9694"/>
+  </g>
+  <path d="M400 282h35q33 0 33-33v-91q0-24 24-24h29" stroke="#b6410f" stroke-width="6" fill="none"/>
+  <path d="M505 122l19 12-19 12Z" fill="#b6410f"/>
+  <g font-family="Arial,sans-serif" text-anchor="middle" fill="#342325" font-weight="bold">
+    <text x="218" y="329" font-size="29">ACV</text>
+    <text x="730" y="329" font-size="29">ACV Receiver</text>
+    <g font-weight="normal" font-size="22">
+      <text x="218" y="360">Apple Silicon Mac</text>
+      <text x="730" y="360">Intel iMac · Retina 5K</text>
+    </g>
+    <text x="405" y="58" font-size="21" fill="#963410">Thunderbolt 3 / 4</text>
+    <text x="405" y="85" font-size="20" fill="#963410">40 Gb/s</text>
+  </g>
+</svg>

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="308" viewBox="0 0 1000 308">
+  <title>Example only. Verify all three groups on the iMac and sender before choosing Allow Control.</title>
+  <rect width="1000" height="308" rx="24" fill="#fff5df"/>
+  <g font-family="Arial,sans-serif" text-anchor="middle" fill="#302226" font-size="22">
+    <g font-weight="bold" font-size="24">
+      <text x="240" y="47">iMac · ACV Receiver</text>
+      <text x="760" y="47">Sending Mac · ACV</text>
+    </g>
+    <rect x="39" y="70" width="402" height="172" rx="16" fill="#302226"/>
+    <text x="240" y="110" fill="#fff5df">Compare with the MacBook</text>
+    <text x="240" y="214" fill="#fff5df">Approve only if identical</text>
+    <rect x="559" y="70" width="402" height="172" rx="16" fill="#fffcf7" stroke="#e1cdb8" stroke-width="2"/>
+    <text x="760" y="110">ACV · Allow iMac control?</text>
+    <g fill="#ffda8b">
+      <rect x="70" y="128" width="340" height="52" rx="9"/>
+      <rect x="590" y="128" width="340" height="52" rx="9"/>
+    </g>
+    <g font-family="Menlo,monospace" font-size="32" font-weight="bold">
+      <text x="240" y="165">7A2F B901 4C8E</text>
+      <text x="760" y="165">7A2F B901 4C8E</text>
+    </g>
+    <path d="M477 147h46m-46 14h46" stroke="#9a370f" stroke-width="7" stroke-linecap="round"/>
+    <rect x="628" y="192" width="96" height="37" rx="9" fill="#ede8e2"/>
+    <text x="676" y="218">Deny</text>
+    <rect x="736" y="192" width="175" height="37" rx="9" fill="#145bbf"/>
+    <text x="823" y="218" fill="white">Allow Control</text>
+    <text x="500" y="282" fill="#883611">Example only · Your code will be different</text>
+  </g>
+</svg>
