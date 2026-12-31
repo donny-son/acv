@@ -134,12 +134,26 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
     private var requestedPermission = false
     private var showedPermissionHelp = false
     private var terminating = false
+    #if MONITOROS_VIDEO_ONLY
+    private var statusItem: NSStatusItem?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        #if MONITOROS_VIDEO_ONLY
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "monitorOS")
+        item.button?.toolTip = "monitorOS · 5K sender"
+        let menu = NSMenu()
+        menu.addItem(withTitle: "monitorOS · Thunderbolt Bridge", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Quit monitorOS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        statusItem = item
+        #else
         configureAnalyticsIfNeeded()
         removeLegacyHelper()
+        #endif
 
         do {
             try FileManager.default.createDirectory(
@@ -152,12 +166,14 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
 
         log("controller started")
 
+        #if !MONITOROS_VIDEO_ONLY
         do {
             try performManagementAction(.register)
         } catch {
             log("login-item registration failed: \(error)")
         }
 
+        #endif
         evaluateScreenRecordingPermission()
     }
 

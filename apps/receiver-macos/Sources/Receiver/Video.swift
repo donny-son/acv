@@ -1,0 +1,69 @@
+import Foundation
+
+struct Failure: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+struct Region: Equatable {
+    let x, y, width, height: Int
+    var bytes: Int { width * height * 2 }
+    static let screen = Region(x: 0, y: 0, width: 5120, height: 2880)
+}
+
+// MOS5K002: network-order header, optional rectangle table, then tightly
+// packed Y0 Cb Y1 Cr rows in descriptor order. TCP may split any field.
+struct VideoStream {
+    let fd: Int32
+    private var initialized = false
+    init(fd: Int32) { self.fd = fd }
+
+    private func read(_ destination: UnsafeMutableRawPointer, _ count: Int) throws {
+        var offset = 0
+        while offset < count {
+            let n = recv(fd, destination + offset, count - offset, 0)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw Failure("Source disconnected") }
+            offset += n
+        }
+    }
+
+    private func words(_ count: Int) throws -> [Int] {
+        var values = [UInt32](repeating: 0, count: count)
+        try values.withUnsafeMutableBytes { try read($0.baseAddress!, $0.count) }
+        return values.map { Int(UInt32(bigEndian: $0)) }
+    }
+
+    mutating func next(into buffer: UnsafeMutableRawBufferPointer) throws -> [Region] {
+        let h = try words(16)
+        let size = h[13], count = h[15]
+        guard h[0...2] == [0x4d4f5335, 0x4b303032, 64],
+              h[7...12] == [5120, 2880, 0x79757666, 1, 10240, 0],
+              h[14] == 0, size > 0, size <= Region.screen.bytes,
+              size <= buffer.count, count <= 64 else {
+            throw Failure("Invalid 5K video header")
+        }
+        var regions = [Region]()
+        if count == 0 {
+            regions = [.screen]
+        } else {
+            guard initialized else { throw Failure("Missing initial full frame") }
+            let table = try words(count * 4)
+            for i in stride(from: 0, to: table.count, by: 4) {
+                let r = Region(x: table[i], y: table[i+1], width: table[i+2], height: table[i+3])
+                guard r.x.isMultiple(of: 2), r.width.isMultiple(of: 2),
+                      r.width > 0, r.height > 0,
+                      r.x + r.width <= 5120, r.y + r.height <= 2880 else {
+                    throw Failure("Invalid 5K region")
+                }
+                regions.append(r)
+            }
+        }
+        guard regions.reduce(0, { $0 + $1.bytes }) == size else {
+            throw Failure("Incorrect video payload length")
+        }
+        try read(buffer.baseAddress!, size)
+        initialized = true
+        return regions
+    }
+}

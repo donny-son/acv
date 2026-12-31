@@ -448,6 +448,7 @@ private func runSession(
     let transport = try MonitorOSAsyncFrameTransport(target: target)
     print("monitorOS Helper: transport connected")
 
+    #if !MONITOROS_VIDEO_ONLY
     let audioRelay: MonitorOSAudioRelay?
     do {
         audioRelay = try MonitorOSAudioRelay(videoTarget: target)
@@ -478,6 +479,7 @@ private func runSession(
     defer {
         brightnessHotkeys?.stop()
     }
+    #endif
 
     let scDisplay = try await monitorOSFindScreenCaptureDisplay(
         displayID: display.displayID

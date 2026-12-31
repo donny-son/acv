@@ -1,0 +1,41 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+version="$(../../scripts/version)"
+out="$PWD/dist"
+receiver="$out/monitorOS Receiver.app"
+sender="$out/monitorOS.app"
+build() {
+    local path=$1 binary=$2 destination=$3
+    shift 3
+    swift build --package-path "$path" -c release "$@"
+    local bin
+    bin=$(swift build --package-path "$path" -c release "$@" --show-bin-path)
+    install -m755 "$bin/$binary" "$destination/$binary"
+}
+bundle() {
+    mkdir -p "$1/Contents/"{MacOS,Resources}
+    cp "$2" "$1/Contents/Info.plist"
+    cp ../controller-macos/Packaging/monitorOS.icns "$1/Contents/Resources/"
+    plutil -replace CFBundleVersion -string "$version" "$1/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "$version" "$1/Contents/Info.plist"
+}
+sign() {
+    codesign --force --sign - "$1"
+    codesign --verify --strict --deep "$1"
+}
+bundle "$receiver" Info.plist
+build . Receiver "$receiver/Contents/MacOS" --arch x86_64
+lipo -verify_arch x86_64 "$receiver/Contents/MacOS/Receiver"
+sign "$receiver"
+ditto -c -k --keepParent "$receiver" "$out/monitorOS-Receiver-Intel.zip"
+
+bundle "$sender" ../controller-macos/Packaging/Info.plist
+mkdir -p "$sender/Contents/Helpers"
+plutil -replace NSLocalNetworkUsageDescription -string 'Find your iMac on Thunderbolt Bridge.' "$sender/Contents/Info.plist"
+plutil -replace NSBonjourServices -json '["_monitoros._tcp"]' "$sender/Contents/Info.plist"
+build ../helper-macos monitoros-helper "$sender/Contents/Helpers" -Xswiftc -DMONITOROS_VIDEO_ONLY
+build ../controller-macos monitoros-controller "$sender/Contents/MacOS" -Xswiftc -DMONITOROS_VIDEO_ONLY
+sign "$sender/Contents/Helpers/monitoros-helper"
+sign "$sender"
+"$sender/Contents/Helpers/monitoros-helper" --self-test

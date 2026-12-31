@@ -152,6 +152,8 @@ macOS volume and mute controls are relayed to the iMac as well.
 
 ## Getting started
 
+> For a 2020 Intel iMac running macOS, see the experimental [macOS receiver and video-only sender](apps/receiver-macos/README.md). The Linux installation instructions below apply only to the original appliance.
+
 > [!IMPORTANT]
 > monitorOS currently targets **iMac18,3** — the 2017 27-inch Retina 5K iMac.
 
