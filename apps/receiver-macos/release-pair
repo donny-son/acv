@@ -2,7 +2,9 @@
 # Build and verify locally by default. Publishing is an explicit separate action.
 set -euo pipefail
 cd "$(dirname "$0")"
-repo=donny-son/imac-27-monitor
+repo=donny-son/acv
+# Keep the original feed URL embedded in existing installations.
+feedRepo=donny-son/imac-27-monitor
 version="$(../../scripts/version)"
 tag="v$version"
 mode="${1:-build}"
@@ -48,7 +50,7 @@ feed() {
     fi
     [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "$bundle" ]]
     [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$version" ]]
-    [[ "$(plutil -extract SUFeedURL raw "$plist")" == "https://github.com/$repo/releases/latest/download/$role.xml" ]]
+    [[ "$(plutil -extract SUFeedURL raw "$plist")" == "https://github.com/$feedRepo/releases/latest/download/$role.xml" ]]
     local binary="$temp/$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
     lipo -verify_arch "$arch" "$binary"
     otool -L "$binary" | grep -F '@rpath/Sparkle.framework/'
