@@ -2,6 +2,14 @@
   <img src="assets/monitorOS-logo.png" alt="monitorOS" width="180">
 </p>
 
+## macOS to macOS
+
+For a 27-inch Intel iMac running macOS 13 or later, use the [latest GitHub release](https://github.com/donny-son/imac-27-monitor/releases/latest). Download the [Apple Silicon sender](https://github.com/donny-son/imac-27-monitor/releases/latest/download/monitorOS-Sender-AppleSilicon.zip) on the source Mac and the [Intel receiver](https://github.com/donny-son/imac-27-monitor/releases/latest/download/monitorOS-Receiver-Intel.zip) on the iMac. Quit the older apps and put each extracted app in Applications.
+
+See the [macOS setup and update guide](apps/receiver-macos/README.md) for Thunderbolt Bridge, pairing and automatic updates. The Linux appliance below has its own installation process.
+
+## Original Linux appliance
+
 <p align="center">
   <strong>Turn a 2017 27-inch Retina 5K iMac into a 5K external display for your Mac.</strong>
 </p>

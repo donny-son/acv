@@ -1,0 +1,101 @@
+#!/bin/bash
+# Build and verify locally by default. Publishing is an explicit separate action.
+set -euo pipefail
+cd "$(dirname "$0")"
+repo=donny-son/imac-27-monitor
+version="$(../../scripts/version)"
+tag="v$version"
+mode="${1:-build}"
+case "$mode" in
+    build|publish|verify) ;;
+    *) echo "Usage: $0 [build|publish|verify]" >&2; exit 2 ;;
+esac
+out="$PWD/dist/releases/$version"
+if [[ "$mode" == publish ]]; then
+    [[ "${APP_IDENTITY:-}" == "Developer ID Application:"* ]] || { echo "Set APP_IDENTITY for a notarized release" >&2; exit 1; }
+    [[ -z "$(git status --porcelain)" ]] || { echo "Commit changes before publishing" >&2; exit 1; }
+    commit="$(git rev-parse HEAD)"
+    [[ "$commit" == "$(gh api "repos/$repo/commits/main" --jq .sha)" ]] || { echo "Push main before publishing" >&2; exit 1; }
+    previous="$(gh release list -R "$repo" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // empty')"
+    if [[ -n "$previous" ]]; then
+        python3 - "$previous" "$tag" <<'PY'
+import sys
+old, new = [tuple(map(int, arg.lstrip("v").split("."))) for arg in sys.argv[1:]]
+if old >= new: raise SystemExit("Increase the version in Cargo.toml before publishing")
+PY
+    fi
+fi
+if [[ "$mode" != verify ]]; then
+    [[ "$(uname -m)" == arm64 ]] || { echo "Build the sender on Apple Silicon" >&2; exit 1; }
+    MONITOROS_OUT="$out" ./build-pair
+    if [[ -n "${APP_IDENTITY:-}" && "$APP_IDENTITY" != - ]]; then
+        ./notarize-pair "$out"
+    fi
+fi
+sparkle="$(./sparkle)"
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+base="https://github.com/$repo/releases/download/$tag"
+feed() {
+    local role="$1" file="$2" app="$3" bundle="$4" arch="$5"
+    local archive="$out/$file" account="donny-son.monitorOS.$role" xml="$out/$role.xml"
+    local plist="$temp/$app/Contents/Info.plist" signature size pub
+    ditto -x -k "$archive" "$temp"
+    codesign --verify --deep --strict "$temp/$app"
+    if [[ "$mode" == publish || -n "${APP_IDENTITY:-}" ]]; then
+        xcrun stapler validate "$temp/$app"
+        spctl -a -t exec -vv "$temp/$app"
+    fi
+    [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "$bundle" ]]
+    [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$version" ]]
+    [[ "$(plutil -extract SUFeedURL raw "$plist")" == "https://github.com/$repo/releases/latest/download/$role.xml" ]]
+    local binary="$temp/$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$plist")"
+    lipo -verify_arch "$arch" "$binary"
+    otool -L "$binary" | grep -F '@rpath/Sparkle.framework/'
+    pub="$("$sparkle/bin/generate_keys" --account "$account" -p)"
+    [[ "$pub" == "$(plutil -extract SUPublicEDKey raw "$plist")" ]] || { echo "Wrong $role signing identity" >&2; exit 1; }
+    if [[ "$mode" != verify ]]; then
+        signature="$("$sparkle/bin/sign_update" --account "$account" -p "$archive")"
+        size="$(stat -f%z "$archive")"
+        cat >"$xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>monitorOS $role</title>
+    <sparkle:bundleIdentifier>$bundle</sparkle:bundleIdentifier>
+    <item>
+      <title>monitorOS $version</title>
+      <pubDate>$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')</pubDate>
+      <sparkle:version>$version</sparkle:version>
+      <sparkle:shortVersionString>$version</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <enclosure url="$base/$file" length="$size" type="application/octet-stream" sparkle:edSignature="$signature"/>
+    </item>
+  </channel>
+</rss>
+XML
+        "$sparkle/bin/sign_update" --account "$account" "$xml"
+    fi
+    "$sparkle/bin/sign_update" --account "$account" --verify "$xml"
+    signature="$(python3 - "$xml" "$archive" "$base/$file" "$bundle" "$version" <<'PY'
+import os, sys, xml.etree.ElementTree as ET
+xml, archive, url, bundle, version = sys.argv[1:]
+ns = '{http://www.andymatuschak.org/xml-namespaces/sparkle}'
+channel = ET.parse(xml).getroot().find('channel')
+entry = channel.find('item/enclosure')
+if (channel.findtext(ns+'bundleIdentifier') != bundle or channel.findtext('item/'+ns+'version') != version
+    or entry.get('url') != url or int(entry.get('length')) != os.path.getsize(archive)):
+    raise SystemExit("Feed does not match archive")
+print(entry.attrib[ns+'edSignature'])
+PY
+)"
+    "$sparkle/bin/sign_update" --account "$account" --verify "$archive" "$signature"
+    echo "Verified $role $version ($arch)"
+}
+feed receiver monitorOS-Receiver-Intel.zip "monitorOS Receiver.app" com.monitorOS.receiver x86_64
+feed sender monitorOS-Sender-AppleSilicon.zip monitorOS.app com.monitorOS.controller arm64
+if [[ "$mode" == publish ]]; then
+    gh release create "$tag" -R "$repo" --target "$commit" --latest --title "monitorOS $version" \
+        --notes-file RELEASE.md "$out/monitorOS-Receiver-Intel.zip" "$out/monitorOS-Sender-AppleSilicon.zip" \
+        "$out/receiver.xml" "$out/sender.xml"
+fi

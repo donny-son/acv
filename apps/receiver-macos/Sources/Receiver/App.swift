@@ -1,10 +1,16 @@
 import AppKit
+#if MONITOROS_UPDATES
+import Sparkle
+#endif
 import MetalKit
 import InputLink
 import ServiceManagement
 
 @main
 final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    #if MONITOROS_UPDATES
+    private var updates: SPUStandardUpdaterController?
+    #endif
     private var input: Input!
     private var window: NSWindow!
     private var video: MTKView!
@@ -35,6 +41,12 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let login = actions.addItem(withTitle: "Open at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        #if MONITOROS_UPDATES
+        updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        actions.addItem(withTitle: "Check for Updates…",
+                      action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                      keyEquivalent: "").target = updates
+        #endif
         actions.addItem(withTitle: "Quit Receiver", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = menu
         do {

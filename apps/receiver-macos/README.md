@@ -2,6 +2,12 @@
 
 This experimental pair extends a Mac desktop onto a 27-inch 5K iMac running macOS 13 or later. It targets iMac20,1 and keeps macOS on both computers. The Intel receiver uses Metal. The sender uses the existing monitorOS virtual display and ScreenCaptureKit helper.
 
+## Install and update
+
+On each computer, download its ZIP directly from the [latest stable release](https://github.com/donny-son/imac-27-monitor/releases/latest). Use **monitorOS-Sender-AppleSilicon.zip** on the Apple Silicon Mac and **monitorOS-Receiver-Intel.zip** on the Intel iMac. Quit both old apps and put each extracted app in Applications. Launch them there. macOS may ask for permissions again because the preview builds were ad hoc signed.
+
+Version 0.2.0 is the first build with automatic updates. Both apps use [Sparkle](https://sparkle-project.org/) to check GitHub every four hours while running. Downloads happen in the background. Quit and reopen each app to finish a staged update, or choose **Check for Updates…** in the sender status menu and the receiver application menu. Use Control–Option–Esc on the receiver first to release remote input. The apps update independently. If you update one manually, check the other as well.
+
 ## Build on the source Mac
 
 From the repository root with Xcode selected, run
@@ -11,6 +17,13 @@ apps/receiver-macos/build-pair
 ```
 
 The script produces a sender for the build Mac and a zipped Intel receiver in `apps/receiver-macos/dist`. Both are locally ad hoc signed. The script installs nothing, requires no audio driver and makes no login item. Use this pair independently of the original monitorOS installer. Quit any existing monitorOS sender first.
+
+## Publish a stable release
+
+1. Update the three-part version in `Cargo.toml` and the notes in `apps/receiver-macos/RELEASE.md`. Run the tests below, commit and push to main.
+2. Use the Apple Silicon release Mac with the original two Sparkle signing keys in Keychain, GitHub CLI access, a Developer ID Application certificate and notarization access. Set `APP_IDENTITY` and either `NOTARY_PROFILE` or `ASC_KEY_FILE` and `ASC_ISSUER_ID`. Keep signing credentials out of Git. Back up the original Sparkle keys securely. Losing either key requires a manual reinstall for that app.
+3. Run `apps/receiver-macos/release-pair publish`. It signs the apps and embedded framework, submits to Apple, staples both tickets, signs and verifies the ZIPs and feeds, then publishes the four assets together. Without arguments it builds locally. Use `release-pair verify` to recheck the local files.
+4. Keep the latest stable release dedicated to this pair. The two GitHub latest-download XML links must always exist. Each signed feed points to a fixed version tag. Do not edit signed assets after generating them. Ordinary pushes and prereleases do not trigger updates.
 
 ## Connect
 

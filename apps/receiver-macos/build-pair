@@ -2,6 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 version="$(../../scripts/version)"
+sparkle="$(./sparkle)"
+identity="${APP_IDENTITY:--}"
+signflags=(--force --sign "$identity")
+if [[ "$identity" != - ]]; then
+    signflags+=(--options runtime --timestamp)
+fi
+updates=(-Xswiftc -DMONITOROS_UPDATES -Xswiftc -F -Xswiftc "$sparkle"
+         -Xlinker -F -Xlinker "$sparkle" -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 out="${MONITOROS_OUT:-$PWD/dist}"
 receiver="$out/monitorOS Receiver.app"
 sender="$out/monitorOS.app"
@@ -14,28 +22,53 @@ build() {
     install -m755 "$bin/$binary" "$destination/$binary"
 }
 bundle() {
-    mkdir -p "$1/Contents/"{MacOS,Resources}
+    local plist="$1/Contents/Info.plist" role="$3" key
+    case "$role" in
+        receiver) key='x6O0DAjQ9oKAL0Gjk1sTqh8FbhYN/fZ6Sdufdjv4AxI=' ;;
+        sender) key='XmijQ8UCbdgYEsSkDs/GkAP8oySatJIa5N2OPIy8VK8=' ;;
+    esac
+    mkdir -p "$1/Contents/"{MacOS,Resources,Frameworks}
+    ditto "$sparkle/Sparkle.framework" "$1/Contents/Frameworks/Sparkle.framework"
+    if [[ "$identity" != - ]]; then
+        local framework="$1/Contents/Frameworks/Sparkle.framework"
+        local nested="$framework/Versions/B"
+        codesign "${signflags[@]}" "$nested/XPCServices/Installer.xpc"
+        codesign "${signflags[@]}" --preserve-metadata=entitlements "$nested/XPCServices/Downloader.xpc"
+        codesign "${signflags[@]}" "$nested/Autoupdate"
+        codesign "${signflags[@]}" "$nested/Updater.app"
+        codesign "${signflags[@]}" "$framework"
+    fi
+    cp "$sparkle/LICENSE" "$1/Contents/Resources/Sparkle-LICENSE.txt"
     cp "$2" "$1/Contents/Info.plist"
+    plutil -replace SUFeedURL -string "https://github.com/donny-son/imac-27-monitor/releases/latest/download/$role.xml" "$plist"
+    plutil -replace SUPublicEDKey -string "$key" "$plist"
+    for flag in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+        plutil -replace "$flag" -bool YES "$plist"
+    done
+    plutil -replace SUAllowsPackageUpdates -bool NO "$plist"
+    plutil -replace SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
+    plutil -replace SUScheduledCheckInterval -integer 14400 "$plist"
     cp ../controller-macos/Packaging/monitorOS.icns "$1/Contents/Resources/"
     plutil -replace CFBundleVersion -string "$version" "$1/Contents/Info.plist"
     plutil -replace CFBundleShortVersionString -string "$version" "$1/Contents/Info.plist"
 }
 sign() {
-    codesign --force --sign - "$1"
+    codesign "${signflags[@]}" "$1"
     codesign --verify --strict --deep "$1"
 }
-bundle "$receiver" Info.plist
-build . Receiver "$receiver/Contents/MacOS" --arch x86_64
+bundle "$receiver" Info.plist receiver
+build . Receiver "$receiver/Contents/MacOS" --arch x86_64 "${updates[@]}"
 lipo -verify_arch x86_64 "$receiver/Contents/MacOS/Receiver"
 sign "$receiver"
 ditto -c -k --keepParent "$receiver" "$out/monitorOS-Receiver-Intel.zip"
 
-bundle "$sender" ../controller-macos/Packaging/Info.plist
+bundle "$sender" ../controller-macos/Packaging/Info.plist sender
 mkdir -p "$sender/Contents/Helpers"
 plutil -replace NSLocalNetworkUsageDescription -string 'Find your iMac on Thunderbolt Bridge.' "$sender/Contents/Info.plist"
 plutil -replace NSBonjourServices -json '["_monitoros._tcp"]' "$sender/Contents/Info.plist"
 build ../helper-macos monitoros-helper "$sender/Contents/Helpers" -Xswiftc -DMONITOROS_VIDEO_ONLY
-build ../controller-macos monitoros-controller "$sender/Contents/MacOS" -Xswiftc -DMONITOROS_VIDEO_ONLY
+build ../controller-macos monitoros-controller "$sender/Contents/MacOS" -Xswiftc -DMONITOROS_VIDEO_ONLY "${updates[@]}"
 sign "$sender/Contents/Helpers/monitoros-helper"
 sign "$sender"
 "$sender/Contents/Helpers/monitoros-helper" --self-test
+ditto -c -k --keepParent "$sender" "$out/monitorOS-Sender-AppleSilicon.zip"

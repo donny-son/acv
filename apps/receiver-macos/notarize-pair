@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+out="${1:?Pass the release directory}"
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    auth=(--keychain-profile "$NOTARY_PROFILE")
+else
+    : "${ASC_KEY_FILE:?Set NOTARY_PROFILE or ASC_KEY_FILE}"
+    id="$(basename "$ASC_KEY_FILE" .p8)"
+    auth=(--key "$ASC_KEY_FILE" --key-id "${id#AuthKey_}" --issuer "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID}")
+fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/apps"
+for app in "monitorOS Receiver.app" monitorOS.app; do
+    ditto "$out/$app" "$tmp/apps/$app"
+done
+ditto -c -k "$tmp/apps" "$tmp/notarize.zip"
+xcrun notarytool submit "$tmp/notarize.zip" "${auth[@]}" --wait --output-format json >"$out/notarization.json"
+cat "$out/notarization.json"
+[[ "$(plutil -extract status raw "$out/notarization.json")" == Accepted ]]
+for app in "monitorOS Receiver.app" monitorOS.app; do
+    xcrun stapler staple "$out/$app"
+    xcrun stapler validate "$out/$app"
+    spctl -a -t exec -vv "$out/$app"
+done
+ditto -c -k --keepParent "$out/monitorOS Receiver.app" "$out/monitorOS-Receiver-Intel.zip"
+ditto -c -k --keepParent "$out/monitorOS.app" "$out/monitorOS-Sender-AppleSilicon.zip"

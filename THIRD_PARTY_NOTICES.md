@@ -99,3 +99,7 @@ the licenses of the packages supplied by the target distribution.
 
 A binary or appliance distributor is responsible for satisfying the license
 and notice requirements of the exact system packages it redistributes.
+
+## Sparkle
+
+The macOS sender and receiver bundles include [Sparkle 2.11.2](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.2). The build verifies the distribution archive against its pinned SHA-256 digest and includes its license and notices in each app at `Contents/Resources/Sparkle-LICENSE.txt`.

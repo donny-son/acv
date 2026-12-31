@@ -1,4 +1,7 @@
 import AppKit
+#if MONITOROS_UPDATES
+import Sparkle
+#endif
 import CoreGraphics
 import Foundation
 import ServiceManagement
@@ -129,6 +132,9 @@ private func performManagementAction(_ action: ManagementAction) throws {
 }
 
 private final class ControllerDelegate: NSObject, NSApplicationDelegate {
+    #if MONITOROS_UPDATES
+    private var updates: SPUStandardUpdaterController?
+    #endif
     private let paths = ControllerPaths.currentUser()
     private var helperProcess: Process?
     private var helperLogHandle: FileHandle?
@@ -229,6 +235,12 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Forget Paired iMac", action: #selector(forgetInput), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Clamshell & Input…", action: #selector(showDesktopStatus),
                      keyEquivalent: "").target = self
+        #if MONITOROS_UPDATES
+        updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        menu.addItem(withTitle: "Check for Updates…",
+                      action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                      keyEquivalent: "").target = updates
+        #endif
         menu.addItem(withTitle: "Quit monitorOS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
