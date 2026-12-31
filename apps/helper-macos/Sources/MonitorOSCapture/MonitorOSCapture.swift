@@ -590,7 +590,15 @@ private final class TcpFrameSender: @unchecked Sendable {
     private static let headerSize = 64
     private static let rectDescriptorSize = 16
 
-    private var socketFD: Int32
+    fileprivate var socketFD: Int32
+    private let writeLock = NSLock()
+
+    fileprivate func reply(_ record: Data) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        do { try sendBytes(Array(record)) }
+        catch { shutdown(socketFD, SHUT_RDWR) }
+    }
     private let yuv422Converter: YUV422Converter
     private let deltaStorage: UnsafeMutableRawPointer
 
@@ -896,6 +904,8 @@ private final class TcpFrameSender: @unchecked Sendable {
             )
 
             let start = DispatchTime.now().uptimeNanoseconds
+            writeLock.lock()
+            defer { writeLock.unlock() }
             try sendHeader(header)
             try sendAll(converted.base, count: YUV422Converter.byteCount)
             let end = DispatchTime.now().uptimeNanoseconds
@@ -986,6 +996,8 @@ private final class TcpFrameSender: @unchecked Sendable {
             )
 
             let start = DispatchTime.now().uptimeNanoseconds
+            writeLock.lock()
+            defer { writeLock.unlock() }
             try sendHeader(header)
             try sendBytes(descriptors)
             try sendAll(deltaStorage, count: payloadBytes)
@@ -1150,6 +1162,13 @@ public struct MonitorOSTransportSnapshot: Sendable {
 
 public final class MonitorOSAsyncFrameTransport: @unchecked Sendable {
     private let sender: TcpFrameSender
+    public var videoSocket: Int32 { sender.socketFD }
+    private let replies = DispatchQueue(label: "org.monitoros.input.replies")
+
+    public func sendInputReply(_ record: Data) {
+        precondition(record.count == 64)
+        replies.async { [sender] in sender.reply(Data("MOSINP01".utf8) + record) }
+    }
     private let worker = DispatchQueue(
         label: "org.monitoros.capture.transport",
         qos: .userInteractive

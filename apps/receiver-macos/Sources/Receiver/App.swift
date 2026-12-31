@@ -1,8 +1,10 @@
 import AppKit
 import MetalKit
+import InputLink
 
 @main
 final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var input: Input!
     private var window: NSWindow!
     private var video: MTKView!
     private var renderer: Renderer!
@@ -71,13 +73,18 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             message.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             message.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: 0.9)
         ])
+        input = Input(window: window, view: video, menu: actions)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.global(qos: .userInteractive).async { [renderer = renderer!] in
-            Self.serve(renderer) { status in
+            Self.serve(renderer, notify: { status in
                 DispatchQueue.main.async { self.update(status) }
-            }
+            }, attach: { path in
+                DispatchQueue.main.async { self.input.attach(path) }
+            }, reply: { record in
+                DispatchQueue.main.async { self.input.reply(record) }
+            })
         }
     }
 
@@ -92,7 +99,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         alert.beginSheetModal(for: window)
     }
 
-    private func update(_ status: String?) {
+    @MainActor private func update(_ status: String?) {
         let playing = status == nil
         if let status { message.stringValue = status }
         if playing != renderer.visible {
@@ -104,6 +111,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Receiving a Mac display")
                 if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
                 NSCursor.setHiddenUntilMouseMoves(true)
+                input.hint()
             } else if let activity {
                 ProcessInfo.processInfo.endActivity(activity)
                 self.activity = nil
@@ -113,14 +121,18 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if playing { video.needsDisplay = true }
     }
 
-    nonisolated private static func serve(_ renderer: Renderer, notify: (String?) -> Void) {
+    nonisolated private static func serve(_ renderer: Renderer, notify: (String?) -> Void,
+                                          attach: (ReturnPath?) -> Void, reply: @escaping (Data) -> Void) {
         while true {
             do {
                 guard let bridge = Bridge.current() else {
                     throw Failure("Connect a Thunderbolt cable and enable Thunderbolt Bridge (bridge0)")
                 }
                 try bridge.listenForVideo(status: { notify($0) }) { fd in
+                    attach(ReturnPath(fd))
+                    defer { attach(nil) }
                     var stream = VideoStream(fd: fd)
+                    stream.onReply = reply
                     while true {
                         try autoreleasepool { try renderer.upload(&stream) }
                         notify(nil)
@@ -130,6 +142,8 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Thread.sleep(forTimeInterval: 1)
         }
     }
+
+    func applicationWillTerminate(_ notification: Notification) { input?.pause() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

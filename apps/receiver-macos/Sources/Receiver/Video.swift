@@ -16,6 +16,7 @@ struct Region: Equatable {
 struct VideoStream {
     let fd: Int32
     private var initialized = false
+    var onReply: ((Data) -> Void)?
     init(fd: Int32) { self.fd = fd }
 
     private func read(_ destination: UnsafeMutableRawPointer, _ count: Int) throws {
@@ -35,7 +36,13 @@ struct VideoStream {
     }
 
     mutating func next(into buffer: UnsafeMutableRawBufferPointer) throws -> [Region] {
-        let h = try words(16)
+        var h = try words(16)
+        while let onReply, h[0] == 0x4d4f5349, h[1] == 0x4e503031 {
+            let payload = Array(h.dropFirst(2)) + (try words(2))
+            let record = payload.map { UInt32($0).bigEndian }.withUnsafeBytes { Data($0) }
+            onReply(record)
+            h = try words(16)
+        }
         let size = h[13], count = h[15]
         guard h[0...2] == [0x4d4f5335, 0x4b303032, 64],
               h[7...12] == [5120, 2880, 0x79757666, 1, 10240, 0],

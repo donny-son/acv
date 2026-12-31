@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 version="$(../../scripts/version)"
-out="$PWD/dist"
+out="${MONITOROS_OUT:-$PWD/dist}"
 receiver="$out/monitorOS Receiver.app"
 sender="$out/monitorOS.app"
 build() {

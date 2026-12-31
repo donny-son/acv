@@ -12,6 +12,7 @@ let package = Package(
             targets: ["MonitorOSHelper"]
         )
     ],
+    dependencies: [.package(path: "../input-link")],
     targets: [
         .target(
             name: "CGVirtualDisplayPrivate",
@@ -36,7 +37,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "MonitorOSHelper",
-            dependencies: ["MonitorOSCapture"],
+            dependencies: ["MonitorOSCapture", .product(name: "InputLink", package: "input-link")],
             path: "Sources/MonitorOSHelper",
             linkerSettings: [
                 .linkedFramework("AppKit"),

@@ -448,7 +448,10 @@ private func runSession(
     let transport = try MonitorOSAsyncFrameTransport(target: target)
     print("monitorOS Helper: transport connected")
 
-    #if !MONITOROS_VIDEO_ONLY
+    #if MONITOROS_VIDEO_ONLY
+    let desktop = DesktopSession(display: display.displayID, transport: transport)
+    defer { desktop.stop() }
+    #else
     let audioRelay: MonitorOSAudioRelay?
     do {
         audioRelay = try MonitorOSAudioRelay(videoTarget: target)
@@ -527,6 +530,13 @@ private func runSession(
 
     var sessionEndReason: String?
     while transport.error == nil {
+        #if MONITOROS_VIDEO_ONLY
+        if desktop.reconnect {
+            sessionEndReason = "desktop session changed"
+            break
+        }
+        desktop.tick()
+        #endif
         if let streamError = streamDelegate.error {
             sessionEndReason = "ScreenCaptureKit stopped: \(streamError)"
             break

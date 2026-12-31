@@ -62,6 +62,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test macOS receiver and input pairing
+        run: |
+          swift test --package-path apps/input-link
+          swift test --package-path apps/receiver-macos
+          apps/receiver-macos/build-pair
+
       - name: Test helper package
         run: swift test --package-path apps/helper-macos
 

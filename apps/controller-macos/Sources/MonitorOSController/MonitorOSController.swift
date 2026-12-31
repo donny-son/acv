@@ -2,6 +2,9 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ServiceManagement
+#if MONITOROS_VIDEO_ONLY
+import IOKit.ps
+#endif
 
 private let controllerBundleID = "com.monitorOS.controller"
 private let helperRestartDelay: TimeInterval = 2
@@ -136,6 +139,39 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
     #if MONITOROS_VIDEO_ONLY
     private var statusItem: NSStatusItem?
+
+    @objc private func showDesktopStatus() {
+        var displays = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        CGGetOnlineDisplayList(32, &displays, &count)
+        let virtual = displays.prefix(Int(count)).first {
+            CGDisplayVendorNumber($0) == 0x0610 && CGDisplayModelNumber($0) == 0xAE11
+                && CGDisplaySerialNumber($0) == 1 && CGDisplayIsActive($0) == 1
+        }
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        var sleep: Bool?
+        if root != 0 {
+            sleep = IORegistryEntryCreateCFProperty(root, "AppleClamshellCausesSleep" as CFString,
+                                                   kCFAllocatorDefault, 0)?.takeRetainedValue() as? Bool
+            IOObjectRelease(root)
+        }
+        var ac = false
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
+            ac = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? == "AC Power"
+        }
+        let alert = NSAlert()
+        if virtual == nil { alert.messageText = "Connect the 5K display first" }
+        else if !ac { alert.messageText = "Connect the MacBook to power" }
+        else if sleep == false { alert.messageText = "macOS currently permits closed-lid use" }
+        else { alert.messageText = "Closing the lid may put this Mac to sleep" }
+        alert.informativeText = """
+        Pair input before closing the lid. Press ⌘K on the iMac, compare both codes and approve on this Mac. Press ⌘K again on the iMac to start control.
+
+        Keep power connected. If the image stops, reopen the lid and wait for reconnection.
+        """
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -147,6 +183,8 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = "monitorOS · 5K sender"
         let menu = NSMenu()
         menu.addItem(withTitle: "monitorOS · Thunderbolt Bridge", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Clamshell & Input…", action: #selector(showDesktopStatus),
+                     keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit monitorOS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item

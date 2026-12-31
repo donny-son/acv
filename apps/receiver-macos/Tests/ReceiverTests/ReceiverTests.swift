@@ -54,14 +54,19 @@ final class ReceiverTests: XCTestCase {
         let renderer = try Renderer(device: device)
         var data = header(Region.screen.bytes, 0)
         data.append(Data(repeating: 128, count: Region.screen.bytes))
+        let reply = Data(0..<64)
+        data.append(Data("MOSINP01".utf8) + reply)
         data.append(header(12, 2))
         data.append(words([0, 0, 2, 2, 5118, 2879, 2, 1]))
         data.append(contentsOf: [0,128,255,128, 255,128,0,128, 54,99,54,255])
         data.append(header(4, 1))
         data.append(words([5119, 0, 2, 1]))
         try withStream(data) { stream in
+            var replies = [Data]()
+            stream.onReply = { replies.append($0) }
             try renderer.upload(&stream)
             try renderer.upload(&stream)
+            XCTAssertEqual(replies, [reply])
             XCTAssertThrowsError(try renderer.upload(&stream))
         }
 
