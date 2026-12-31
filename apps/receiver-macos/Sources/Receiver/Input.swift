@@ -1,9 +1,12 @@
 import AppKit
 import InputLink
+import AccessUI
+import AVFoundation
 
 // Capture shortcuts only during explicit control with the receiver in front.
 @MainActor
 final class Input: NSObject {
+    private let permissions: Permissions
     private let window: NSWindow
     private let view: NSView
     private let banner = NSTextField(labelWithString: "")
@@ -17,13 +20,42 @@ final class Input: NSObject {
     private var keyboardTap: CFMachPort?
     private var keyboardSource: CFRunLoopSource?
     private var timer: Timer?
+    private var capabilities: UInt8 = 0
+    private var captures: [Kind: PeripheralCapture] = [:]
+    private var controls: [Kind: NSMenuItem] = [:]
+    private let indicator = NSTextField(labelWithString: "")
+    private var wantsCapsLock = false
+    private var capsLock: CapsLock?
     private var keys = Keyboard()
     private var generation = 0
 
-    init(window: NSWindow, view: NSView, menu: NSMenu) {
+    init(window: NSWindow, view: NSView, menu: NSMenu, permissions: Permissions) {
+        self.permissions = permissions
         self.window = window
         self.view = view
         super.init()
+        for (kind, title) in [(Kind.camera, String(localized: "Share iMac Camera")),
+                              (.microphone, String(localized: "Share iMac Microphone"))] {
+            let item = menu.addItem(withTitle: title, action: #selector(toggleCapture(_:)), keyEquivalent: "")
+            item.target = self
+            controls[kind] = item
+        }
+        indicator.isHidden = true
+        indicator.drawsBackground = true
+        indicator.backgroundColor = .black
+        indicator.textColor = .white
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+        view.superview?.addSubview(indicator)
+        NSLayoutConstraint.activate([
+            indicator.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
+            indicator.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16)
+        ])
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.screensDidSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(stopSharing), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(stopSharing),
+            name: NSApplication.didResignActiveNotification, object: nil)
         window.acceptsMouseMovedEvents = true
         banner.drawsBackground = true
         banner.backgroundColor = NSColor.black.withAlphaComponent(0.9)
@@ -50,7 +82,59 @@ final class Input: NSObject {
             name: NSWorkspace.willSleepNotification, object: nil)
     }
 
+    @objc private func toggleCapture(_ item: NSMenuItem) {
+        guard let kind = controls.first(where: { $0.value === item })?.key else { return }
+        if captures[kind] != nil { stopCapture(kind); return }
+        guard authorized, let channel, let path else { show(String(localized: "Pair first with ⌘K.")); return }
+        guard capabilities & (kind == .camera ? 2 : 4) != 0 else {
+            show(String(localized: "Install the corresponding ACV device on the sending Mac and reconnect."))
+            return
+        }
+        let media: AVMediaType = kind == .camera ? .video : .audio
+        guard AVCaptureDevice.authorizationStatus(for: media) == .authorized else {
+            // Do not start sharing just because permission was granted.
+            permissions.show(kind == .camera ? .camera : .microphone)
+            return
+        }
+        let capture = PeripheralCapture(kind: kind) { [weak self, weak path, weak channel] data in
+            guard let self, let path, let channel, self.channel === channel,
+                  self.path === path, self.authorized, self.captures[kind] != nil else { return }
+            guard let data else {
+                self.stopCapture(kind)
+                self.show(String(localized: "Capture failed. Check device access in Privacy & Security."))
+                return
+            }
+            do { try path.sendMedia(kind, data: data, channel: channel) }
+            catch { self.attach(nil) }
+        }
+        captures[kind] = capture
+        updateIndicator()
+        capture.start()
+    }
+
+    private func updateIndicator() {
+        for (kind, item) in controls { item.state = captures[kind] == nil ? .off : .on }
+        indicator.stringValue = " 🔴 " + captures.keys.compactMap { controls[$0]?.title }.joined(separator: " · ") + " "
+        indicator.isHidden = captures.isEmpty
+    }
+
+    private func stopCapture(_ kind: Kind) {
+        guard let capture = captures.removeValue(forKey: kind) else { return }
+        capture.stop()
+        updateIndicator()
+        if let channel, let path {
+            do { try path.sendRecord(channel.sealMedia(kind, data: Data())) }
+            catch { self.path = nil; authorized = false }
+        }
+    }
+
+    @objc func stopSharing() {
+        stopCapture(.camera)
+        stopCapture(.microphone)
+    }
+
     func attach(_ socket: ReturnPath?) {
+        stopSharing()
         pause()
         path = socket
         pairing = nil
@@ -61,6 +145,7 @@ final class Input: NSObject {
     }
 
     @objc private func forget() {
+        stopSharing()
         pause()
         guard trust.forget() else { show(String(localized: "Could not delete the Keychain item.")); return }
         authorized = false
@@ -121,6 +206,8 @@ final class Input: NSObject {
             } else if let channel {
                 let result = try channel.open(record)
                 self.pairing = nil
+                capabilities = result.clicks
+                wantsCapsLock = result.clicks & 1 != 0
                 authorized = result.kind == .ready
                 if authorized {
                     if result.code == 1 && !pairing.recognizes(channel) &&
@@ -130,7 +217,10 @@ final class Input: NSObject {
                         show(String(localized: "Paired · ⌘K to control the MacBook · Control–Option–Esc to release"))
                     }
                 } else {
-                    show(String(localized: "Control unavailable. Check Accessibility on the MacBook, then press ⌘K."), persistent: true)
+                    let message = result.code == 2
+                        ? String(localized: "Pairing declined or timed out. Press ⌘K to retry.")
+                        : String(localized: "Control unavailable. Check Accessibility on the MacBook, then press ⌘K.")
+                    show(message, persistent: true)
                 }
             }
         } catch {
@@ -142,8 +232,7 @@ final class Input: NSObject {
     // Session head runs before the system shortcut dispatcher. An AppKit
     // local monitor alone never receives shortcuts like Command-Space.
     private func installKeyboard() -> Bool {
-        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        guard AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary) else { return false }
+        guard AXIsProcessTrusted() else { return false }
         let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
             $0 | (CGEventMask(1) << $1.rawValue)
         }
@@ -171,6 +260,9 @@ final class Input: NSObject {
             pause()
             return false
         }
+        if capsLock != nil && type == .flagsChanged && event.getIntegerValueField(.keyboardEventKeycode) == 57 {
+            return true
+        }
         switch keys.route(type, event) {
         case .local: return false
         case .release: pause()
@@ -183,11 +275,22 @@ final class Input: NSObject {
     private func start() {
         guard window.isKeyWindow, !active, authorized, window.attachedSheet == nil else { return }
         guard installKeyboard() else {
+            permissions.show(.control)
             show(String(localized: "Allow ACV Receiver in Accessibility on this iMac, then press ⌘K again."), persistent: true)
             return
         }
         active = true
-        show(String(localized: "Controlling MacBook · Control–Option–Esc to release"))
+        if wantsCapsLock && CGPreflightListenEventAccess() {
+            capsLock = CapsLock { [weak self] down in
+                guard let self, self.active, NSApp.isActive, self.window.isKeyWindow else { return }
+                self.send(Packet(down ? .keyDown : .keyUp, code: 57))
+            }
+        }
+        if wantsCapsLock && capsLock == nil {
+            show(String(localized: "Caps Lock unavailable. Release control and check Input Monitoring in Permissions."))
+        } else {
+            show(String(localized: "Controlling MacBook · Control–Option–Esc to release"))
+        }
         NSCursor.hide()
         let mask: NSEvent.EventTypeMask = [.mouseMoved,.scrollWheel,
             .leftMouseDown,.leftMouseUp,.leftMouseDragged,.rightMouseDown,.rightMouseUp,
@@ -207,6 +310,7 @@ final class Input: NSObject {
     @objc func pause() {
         guard active else { return }
         active = false
+        capsLock = nil
         if let keyboardTap { CGEvent.tapEnable(tap: keyboardTap, enable: false) }
         if let keyboardSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), keyboardSource, .commonModes) }
         if let keyboardTap { CFMachPortInvalidate(keyboardTap) }
@@ -227,6 +331,7 @@ final class Input: NSObject {
         do { try path.sendRecord(channel.seal(packet)) }
         catch {
             self.path = nil
+            stopSharing()
             pause()
             authorized = false
             show(String(localized: "Input disconnected"))

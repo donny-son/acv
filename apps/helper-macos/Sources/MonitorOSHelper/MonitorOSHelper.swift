@@ -451,6 +451,8 @@ private func runSession(
     let revocation = preferences.string(forKey: "forgetRequest")
     let rgb = preferences.bool(forKey: "fullRGB")
     let audio = preferences.bool(forKey: "mirrorAudio")
+    let mappings = preferences.bool(forKey: "karabinerRules")
+    let swap = preferences.bool(forKey: "swapLeftModifiers")
     var nextCheck = 0.0
     #else
     let rgb = false, audio = false
@@ -459,7 +461,7 @@ private func runSession(
     print("monitorOS Helper: transport connected")
 
     #if MONITOROS_VIDEO_ONLY
-    let desktop = DesktopSession(display: display.displayID, transport: transport)
+    let desktop = DesktopSession(display: display.displayID, transport: transport, mappings: mappings, swap: swap)
     defer { desktop.stop() }
     #else
     let audioRelay: MonitorOSAudioRelay?
@@ -546,6 +548,10 @@ private func runSession(
     defer { withExtendedLifetime(speakers) {} }
     #endif
     try await stream.startCapture()
+    #if MONITOROS_VIDEO_ONLY
+    AccessReport.send(.connected)
+    defer { AccessReport.send(.disconnected) }
+    #endif
     print(
         "monitorOS Helper: streaming \(rgb ? "RGB" : "4:2:2") audio=\(audio) with cursor enabled"
     )
@@ -557,7 +563,9 @@ private func runSession(
             nextCheck = ProcessInfo.processInfo.systemUptime + 1
             let revoked = revocation != preferences.string(forKey: "forgetRequest")
             if revoked || rgb != preferences.bool(forKey: "fullRGB") ||
-                audio != preferences.bool(forKey: "mirrorAudio") {
+                audio != preferences.bool(forKey: "mirrorAudio") ||
+                mappings != preferences.bool(forKey: "karabinerRules") ||
+                swap != preferences.bool(forKey: "swapLeftModifiers") {
                 sessionEndReason = "desktop preferences changed"
                 break
             }
@@ -651,6 +659,9 @@ private func usage() {
 }
 
 private func selfTest(_ options: Options) -> Bool {
+    #if MONITOROS_VIDEO_ONLY
+    guard PeripheralOutput.testCameraFrame() else { return false }
+    #endif
     let displayConfiguration = helperDisplayConfiguration()
     guard reconnectFallbackDelay == 0.5,
           eventFallbackDelay == 5,
@@ -712,6 +723,9 @@ struct MonitorOSHelper {
     @MainActor
     static func main() {
         #if MONITOROS_VIDEO_ONLY
+        if Array(CommandLine.arguments.dropFirst()) == ["--probe-microphone"] {
+            exit(PeripheralOutput.probeMicrophone() ? 0 : 1)
+        }
         if Array(CommandLine.arguments.dropFirst()) == ["--forget-input"] {
             exit(Remembered(sender: true).forget() ? 0 : 1)
         }
@@ -737,6 +751,9 @@ struct MonitorOSHelper {
             exit(selfTest(options) ? 0 : 1)
         }
 
+        #if MONITOROS_VIDEO_ONLY
+        _ = AccessReport.pipe
+        #endif
         let timestampedStdio = TimestampedStdio.install()
 
         let app = NSApplication.shared
@@ -757,8 +774,12 @@ struct MonitorOSHelper {
 
     @MainActor
     private static func run() async {
-        guard CGPreflightScreenCaptureAccess()
-                || CGRequestScreenCaptureAccess() else {
+        #if MONITOROS_VIDEO_ONLY
+        let canRecord = CGPreflightScreenCaptureAccess()
+        #else
+        let canRecord = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+        #endif
+        guard canRecord else {
             fputs(
                 """
                 monitorOS Helper requires Screen & System Audio Recording access.

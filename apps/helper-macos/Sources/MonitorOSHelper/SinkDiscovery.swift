@@ -139,6 +139,9 @@ final class MonitorOSSinkDiscovery: @unchecked Sendable {
         domain: UnsafePointer<CChar>?
     ) {
         guard errorCode == kDNSServiceErr_NoError else {
+            #if MONITOROS_VIDEO_ONLY
+            if errorCode == kDNSServiceErr_PolicyDenied { AccessReport.send(.networkDenied) }
+            #endif
             publish(
                 target: nil,
                 serviceCount: services.count,

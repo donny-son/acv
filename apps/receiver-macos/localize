@@ -12,6 +12,8 @@ assert role in ("sender", "receiver")
 rows = [line.split("|") for line in (root / "Localization/messages.txt").read_text().splitlines()]
 languages = rows.pop(0)
 english = {
+    "@camera": "Send camera video to your paired Mac when you choose to share.",
+    "@mic": "Send microphone audio to your paired Mac when you choose to share.",
     "@sender": "Find your iMac on Thunderbolt Bridge.",
     "@receiver": "Receive the extended desktop from your Mac over Thunderbolt Bridge.",
     "@tagline": "Better with age.",
@@ -31,7 +33,10 @@ for index, language in enumerate(languages):
     def write(name, values):
         (folder / name).write_bytes(plistlib.dumps(values, fmt=plistlib.FMT_BINARY))
     write("Localizable.strings", {k: v for k, v in entries.items() if not k.startswith("@")})
-    write("InfoPlist.strings", {"NSLocalNetworkUsageDescription": entries["@" + role]})
+    info = {"NSLocalNetworkUsageDescription": entries["@" + role]}
+    if role == "receiver":
+        info.update(NSCameraUsageDescription=entries["@camera"], NSMicrophoneUsageDescription=entries["@mic"])
+    write("InfoPlist.strings", info)
     credit = html.escape(entries["@credit"]).replace("monitorOS", '<a href="https://github.com/eriskhan/monitorOS">monitorOS</a>')
     credit = credit.replace("Eriskhan Geshaev", "<strong>Eriskhan Geshaev</strong>")
     page = (root / "Credits.html").read_text().replace('lang="en"', f'lang="{language}"')

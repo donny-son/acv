@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+driver="$PWD/build/ACVMicrophone.driver"
+mkdir -p "$driver/Contents/MacOS" "$driver/Contents/Resources"
+cp LICENSE.apple-null-audio.txt ../../LICENSE "$driver/Contents/Resources"
+sed -e 's/monitorOSAudio<\/string>/ACVMicrophone<\/string>/' \
+    -e 's/com.monitorOS.audio/com.monitorOS.microphone/' -e 's/monitorOS Audio/ACV iMac Microphone/' \
+    -e 's/5B06E166-771E-4C6B-8D3F-8AB10D5AC202/AE7D5F87-2CE8-429D-8623-098E66C35D09/g' \
+    Info.plist > "$driver/Contents/Info.plist"
+version="$(../../scripts/version)"
+for field in CFBundleVersion CFBundleShortVersionString; do
+    plutil -replace "$field" -string "$version" "$driver/Contents/Info.plist"
+done
+xcrun clang -std=c11 -O2 -fblocks -mmacosx-version-min=13.0 -DACV_MICROPHONE "-DACV_TEAM_ID=\"${ACV_TEAM_ID:-HD35YQ72U4}\"" \
+    -bundle -framework Security -framework CoreAudio -framework CoreFoundation MonitorOSAudio.c -o "$driver/Contents/MacOS/ACVMicrophone"
+flags=(--force --sign "${APP_IDENTITY:--}")
+if [[ "${APP_IDENTITY:--}" != - ]]; then flags+=(--timestamp --options runtime); fi
+codesign "${flags[@]}" "$driver"
+codesign --verify --strict "$driver"

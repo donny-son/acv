@@ -12,5 +12,7 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Receive the extended desktop from your Mac over Thunderbolt Bridge.</string>
     <key>NSBonjourServices</key><array><string>_monitoros._tcp</string></array>
+    <key>NSCameraUsageDescription</key><string>Send camera video to your paired Mac when you choose to share.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Send microphone audio to your paired Mac when you choose to share.</string>
 </dict>
 </plist>

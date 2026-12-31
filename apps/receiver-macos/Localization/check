@@ -5,7 +5,7 @@ root = pathlib.Path(__file__).resolve().parents[1]
 rows = [r.split("|") for r in (root/"Localization/messages.txt").read_text().splitlines()]
 languages = rows.pop(0)
 assert languages == ["en","ko","ja","zh-Hans","fr","de","es"]
-sources = [*root.glob("Sources/Receiver/*.swift"),
+sources = [*(root.parent/"input-link").glob("Sources/AccessUI/*.swift"),*root.glob("Sources/Receiver/*.swift"),
            root.parent/"controller-macos/Sources/MonitorOSController/MonitorOSController.swift",
            root.parent/"helper-macos/Sources/MonitorOSHelper/DesktopSession.swift"]
 used = {key for path in sources for key in re.findall(r'String\(localized: "([^"]+)"',path.read_text())}
@@ -18,7 +18,10 @@ for app in sys.argv[1:]:
         folder = resources/(lang+".lproj")
         strings = plistlib.loads((folder/"Localizable.strings").read_bytes())
         assert set(strings) == expected
-        assert plistlib.loads((folder/"InfoPlist.strings").read_bytes())["NSLocalNetworkUsageDescription"]
+        info = plistlib.loads((folder/"InfoPlist.strings").read_bytes())
+        assert info["NSLocalNetworkUsageDescription"]
+        if "Receiver" in pathlib.Path(app).name:
+            assert info["NSCameraUsageDescription"] and info["NSMicrophoneUsageDescription"]
         credits = (folder/"Credits.html").read_text()
         assert "Eriskhan Geshaev" in credits and "github.com/eriskhan/monitorOS" in credits
     print(f"{app}: {len(used)} messages in {len(languages)} languages, license and credits verified")

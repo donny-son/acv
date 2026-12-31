@@ -19,10 +19,15 @@ final class DesktopSession: NSObject {
     private var path: ReturnPath?
     private var channel: Channel?
     private var approved = false
+    private var nextControlCheck: TimeInterval?
     private var pairing: Pairing?
     private let trust = Remembered(sender: true)
     private let remember = NSButton(checkboxWithTitle: String(localized: "Remember this iMac on both computers", bundle: DesktopSession.resources), target: nil, action: nil)
     private var panel: NSPanel?
+    private lazy var peripherals = PeripheralOutput()
+    private var hidPost: ((Packet) -> Bool)?
+    private var hidReset: (() -> Void)?
+    private var mapper: KeyMappings?
     private var keys = Set<UInt8>()
     private var buttons = Set<UInt8>()
     private var lastPoint = CGPoint.zero
@@ -31,7 +36,27 @@ final class DesktopSession: NSObject {
     private var lastClosed: Bool?
     private(set) var reconnect = false
 
-    init(display: CGDirectDisplayID, transport: MonitorOSAsyncFrameTransport) {
+    init(display: CGDirectDisplayID, transport: MonitorOSAsyncFrameTransport, mappings: Bool, swap: Bool) {
+        #if canImport(CoreHID)
+        if #available(macOS 15, *), !mappings, !swap,
+           UserDefaults(suiteName: "com.monitorOS.controller")?.bool(forKey: "experimentalVirtualKeyboard") == true {
+            if let hid = VirtualKeyboard() {
+                hidPost = hid.post
+                hidReset = hid.reset
+            } else { print("ACV: virtual keyboard unavailable, using CGEvent") }
+        }
+        #endif
+        if mappings || swap {
+            do {
+                let url = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".config/karabiner/karabiner.json")
+                mapper = try KeyMappings(profile: mappings ? Data(contentsOf: url) : nil, swap: swap)
+                print("ACV: loaded \(mapper?.count ?? 0) keyboard rules")
+            } catch {
+                print("ACV: cannot read Karabiner profile")
+                mapper = try? KeyMappings(profile: nil, swap: swap)
+            }
+        }
         self.display = display
         self.transport = transport
         super.init()
@@ -53,6 +78,7 @@ final class DesktopSession: NSObject {
     func stop() {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         path = nil
+        if approved { peripherals.stop() }
         approved = false
         panel?.orderOut(nil)
         panel = nil
@@ -63,6 +89,12 @@ final class DesktopSession: NSObject {
 
     func tick() {
         guard !reconnect else { return }
+        if let nextControlCheck, ProcessInfo.processInfo.systemUptime >= nextControlCheck {
+            if CGPreflightPostEventAccess() {
+                self.nextControlCheck = nil
+                AccessReport.send(.controlReady)
+            } else { self.nextControlCheck = ProcessInfo.processInfo.systemUptime + 2 }
+        }
         if ProcessInfo.processInfo.systemUptime - lastInput > 2 { releaseAll() }
         let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard root != 0 else { return }
@@ -98,6 +130,7 @@ final class DesktopSession: NSObject {
             if data.starts(with: "MOSKEY01".utf8) {
                 guard panel == nil else { return }
                 releaseAll()
+                if approved { peripherals.stop() }
                 approved = false
                 let pairing = trust.load() ?? Pairing()
                 self.pairing = pairing
@@ -111,6 +144,11 @@ final class DesktopSession: NSObject {
                 return
             }
             guard approved, let channel else { return }
+            if data.starts(with: "ACVMED01".utf8) {
+                let (kind, payload) = try channel.openMedia(data)
+                peripherals.receive(kind, payload)
+                return
+            }
             let packet = try channel.open(data)
             lastInput = ProcessInfo.processInfo.systemUptime
             guard CGDisplayIsActive(display) == 1, CGDisplayIsAsleep(display) == 0,
@@ -119,7 +157,8 @@ final class DesktopSession: NSObject {
             case .pause: releaseAll()
             case .heartbeat: break
             case .ready: throw LinkError.invalid
-            default: post(packet)
+            default:
+                for event in mapper?.route(packet) ?? [packet] { post(event) }
             }
         } catch { suspend() }
     }
@@ -152,9 +191,13 @@ final class DesktopSession: NSObject {
         }
     }
 
-    @objc private func denyControl() { reply(false) }
+    @objc private func denyControl() { reply(false, declined: true) }
     @objc private func allowControl() {
-        let allow = CGPreflightPostEventAccess() || CGRequestPostEventAccess()
+        let allow = CGPreflightPostEventAccess()
+        if !allow {
+            nextControlCheck = ProcessInfo.processInfo.systemUptime + 2
+            AccessReport.send(.needsControl)
+        }
         var saved = false
         if allow, remember.state == .on, let pairing, let channel {
             saved = trust.save(pairing, peer: channel.peer)
@@ -162,11 +205,15 @@ final class DesktopSession: NSObject {
         reply(allow, saved: saved)
     }
 
-    private func reply(_ allow: Bool, saved: Bool = false) {
+    private func reply(_ allow: Bool, saved: Bool = false, declined: Bool = false) {
         panel?.orderOut(nil)
         panel = nil
         approved = allow
-        if let data = try? channel?.seal(Packet(allow ? .ready : .pause, code: saved ? 1 : 0)) {
+        // Legacy receivers ignore the capabilities byte on the ready packet.
+        var capabilities: UInt8 = allow ? peripherals.capabilities : 0
+        if mapper?.mapsCapsLock == true || hidPost != nil { capabilities |= 1 }
+        let response = Packet(allow ? .ready : .pause, code: declined ? 2 : (saved ? 1 : 0), clicks: capabilities)
+        if let data = try? channel?.seal(response) {
             transport.sendInputReply(data)
         }
     }
@@ -178,6 +225,7 @@ final class DesktopSession: NSObject {
         let event: CGEvent?
         switch p.kind {
         case .keyDown, .keyUp, .modifier:
+            if hidPost?(p) == true { return }
             let down = p.kind == .keyDown || (p.kind == .modifier && p.clicks != 0)
             if down { keys.insert(p.code) } else { keys.remove(p.code) }
             event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(p.code), keyDown: down)
@@ -204,11 +252,13 @@ final class DesktopSession: NSObject {
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(p.clicks))
         default: return
         }
-        event?.flags = CGEventFlags(rawValue: p.flags & 0x00fe0000)
+        event?.flags = p.postingFlags(heldKeys: keys)
         event?.post(tap: .cghidEventTap)
     }
 
     private func releaseAll() {
+        hidReset?()
+        mapper?.reset()
         for key in keys {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false)
             event?.flags = []

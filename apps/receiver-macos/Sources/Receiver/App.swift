@@ -4,6 +4,7 @@ import Sparkle
 #endif
 import MetalKit
 import InputLink
+import AccessUI
 import ServiceManagement
 
 @main
@@ -11,6 +12,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #if MONITOROS_UPDATES
     private var updates: SPUStandardUpdaterController?
     #endif
+    @MainActor private lazy var permissions = Permissions(.receiver)
     private var input: Input!
     private var window: NSWindow!
     private var video: MTKView!
@@ -32,12 +34,17 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let actions = NSMenu()
         let item = menu.addItem(withTitle: "ACV Receiver", action: nil, keyEquivalent: "")
         item.submenu = actions
+        permissions.addMenuItem(to: actions)
         actions.addItem(withTitle: String(localized: "Display Information"), action: #selector(showInfo),
                         keyEquivalent: "i").target = self
         actions.addItem(withTitle: String(localized: "Toggle Full Screen"), action: #selector(NSWindow.toggleFullScreen(_:)),
                         keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
         actions.addItem(withTitle: String(localized: "Live Performance"), action: #selector(toggleStats(_:)),
                         keyEquivalent: "p").target = self
+        let speakers = actions.addItem(withTitle: String(localized: "Prefer Built-In Speakers"),
+                                       action: #selector(toggleSpeakers(_:)), keyEquivalent: "")
+        speakers.target = self
+        speakers.state = UserDefaults.standard.bool(forKey: "preferBuiltInSpeakers") ? .on : .off
         let login = actions.addItem(withTitle: String(localized: "Open at Login"), action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -109,9 +116,9 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ])
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.stats.stringValue = self.renderer.statistics.sample()
+            MainActor.assumeIsolated { self.stats.stringValue = self.renderer.statistics.sample() }
         }
-        input = Input(window: window, view: video, menu: actions)
+        input = Input(window: window, view: video, menu: actions, permissions: permissions)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -124,6 +131,11 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.async { self.input.reply(record) }
             })
         }
+    }
+
+    @objc private func toggleSpeakers(_ item: NSMenuItem) {
+        item.state = item.state == .on ? .off : .on
+        UserDefaults.standard.set(item.state == .on, forKey: "preferBuiltInSpeakers")
     }
 
     @objc private func toggleStats(_ item: NSMenuItem) {
@@ -155,6 +167,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let playing = status == nil
         if let status { message.stringValue = status }
         if playing != renderer.visible {
+            permissions.connected = playing
             renderer.visible = playing
             video.isHidden = !playing
             message.isHidden = playing
@@ -201,7 +214,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func applicationWillTerminate(_ notification: Notification) { input?.pause() }
+    func applicationWillTerminate(_ notification: Notification) { input?.stopSharing(); input?.pause() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

@@ -7,6 +7,9 @@ import Foundation
 import ServiceManagement
 #if MONITOROS_VIDEO_ONLY
 import IOKit.ps
+import SystemExtensions
+import AccessUI
+import InputLink
 #endif
 
 private let controllerBundleID = "com.monitorOS.controller"
@@ -131,7 +134,7 @@ private func performManagementAction(_ action: ManagementAction) throws {
     }
 }
 
-private final class ControllerDelegate: NSObject, NSApplicationDelegate {
+@MainActor private final class ControllerDelegate: NSObject, NSApplicationDelegate {
     #if MONITOROS_UPDATES
     private var updates: SPUStandardUpdaterController?
     #endif
@@ -145,6 +148,30 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
     private var terminating = false
     #if MONITOROS_VIDEO_ONLY
     private var statusItem: NSStatusItem?
+    private let permissions = Permissions(.sender)
+    private var accessPipe: Pipe?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        permissions.show()
+        return true
+    }
+
+    private func report(_ event: AccessEvent) {
+        switch event {
+        case .connected: permissions.connected = true
+        case .disconnected:
+            permissions.connected = false
+            permissions.helperControl = nil
+        case .needsControl:
+            permissions.helperControl = false
+            permissions.show(.control)
+        case .controlReady: permissions.helperControl = true
+        case .networkDenied:
+            guard !permissions.networkDenied else { return }
+            permissions.networkDenied = true
+            permissions.show(.network)
+        }
+    }
 
     @objc private func switchStream(_ item: NSMenuItem) {
         guard let key = item.representedObject as? String else { return }
@@ -217,8 +244,14 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = String(localized: "ACV · 5K sender")
         let menu = NSMenu()
         menu.addItem(withTitle: "ACV · Thunderbolt Bridge", action: nil, keyEquivalent: "")
+        permissions.addMenuItem(to: menu)
+        if FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/Contents/Library/SystemExtensions/com.monitorOS.controller.camera.systemextension") {
+            menu.addItem(withTitle: String(localized: "Install iMac Camera…"), action: #selector(installCamera), keyEquivalent: "").target = self
+        }
         UserDefaults.standard.set(false, forKey: "mirrorAudio")
-        for (name, key) in [(String(localized: "Full RGB · 4:4:4"), "fullRGB"), (String(localized: "Mirror System Audio to iMac"), "mirrorAudio")] {
+        for (name, key) in [(String(localized: "Full RGB · 4:4:4"), "fullRGB"), (String(localized: "Mirror System Audio to iMac"), "mirrorAudio"),
+                            (String(localized: "Use Supported Karabiner Rules"), "karabinerRules"),
+                            (String(localized: "Swap Left Command and Option"), "swapLeftModifiers")] {
             let option = menu.addItem(withTitle: name, action: #selector(switchStream(_:)), keyEquivalent: "")
             option.target = self
             option.representedObject = key
@@ -457,6 +490,12 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        #if MONITOROS_VIDEO_ONLY
+        if !showedPermissionHelp {
+            showedPermissionHelp = true
+            permissions.show(.screen)
+        }
+        #else
         if !requestedPermission {
             requestedPermission = true
             log("requesting Screen Recording permission")
@@ -471,32 +510,28 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
             showPermissionHelp()
         }
 
+        #endif
         if permissionTimer == nil {
             permissionTimer = Timer.scheduledTimer(
                 withTimeInterval: permissionPollInterval,
                 repeats: true
             ) { [weak self] _ in
-                self?.evaluateScreenRecordingPermission()
+                MainActor.assumeIsolated { self?.evaluateScreenRecordingPermission() }
             }
         }
     }
 
+    #if !MONITOROS_VIDEO_ONLY
     private func showPermissionHelp() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        #if MONITOROS_VIDEO_ONLY
-        alert.messageText = String(localized: "Allow Screen Recording for ACV")
-        alert.informativeText = String(localized: "ACV needs Screen Recording permission to send the virtual display to your iMac. Streaming starts automatically once you allow access.")
-        #else
         alert.messageText = "Allow Screen Recording for monitorOS"
         alert.informativeText =
-            "monitorOS needs Screen Recording access to send the virtual display to your iMac. " +
+            "monitorOS needs Screen Recording permission to send the virtual display to your iMac. " +
             "monitorOS stays open quietly and will start streaming as soon as permission is available."
-        #endif
-        alert.addButton(withTitle: String(localized: "Open System Settings"))
-        alert.addButton(withTitle: String(localized: "Later"))
-
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Later")
         if alert.runModal() == .alertFirstButtonReturn,
            let url = URL(
                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
@@ -504,6 +539,8 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
             NSWorkspace.shared.open(url)
         }
     }
+
+    #endif
 
     private func startHelperIfNeeded() {
         guard !terminating else {
@@ -537,7 +574,24 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
             let process = Process()
             process.executableURL = paths.helperURL
             process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+            #if MONITOROS_VIDEO_ONLY
+            let pipe = Pipe()
+            accessPipe = pipe
+            process.standardOutput = pipe
+            process.environment = ProcessInfo.processInfo.environment.merging(["ACV_ACCESS_PIPE": "1"]) { _, new in new }
+            pipe.fileHandleForReading.readabilityHandler = { [weak self, weak process] handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { handle.readabilityHandler = nil; return }
+                DispatchQueue.main.async {
+                    guard let self, let process, process === self.helperProcess else { return }
+                    for byte in bytes {
+                        if let event = AccessEvent(rawValue: byte) { self.report(event) }
+                    }
+                }
+            }
+            #else
             process.standardOutput = logHandle
+            #endif
             process.standardError = logHandle
             process.terminationHandler = { [weak self, weak process] finished in
                 DispatchQueue.main.async {
@@ -553,6 +607,19 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
                         "helper exited status=\(finished.terminationStatus) " +
                         "reason=\(finished.terminationReason.rawValue)"
                     )
+                    #if MONITOROS_VIDEO_ONLY
+                    self.accessPipe?.fileHandleForReading.readabilityHandler = nil
+                    self.accessPipe = nil
+                    self.permissions.connected = false
+                    self.permissions.helperControl = nil
+                    if !self.terminating && finished.terminationStatus == 2 {
+                        // A stale grant in the helper must not cause a restart loop.
+                        self.permissions.helperScreenBlocked = CGPreflightScreenCaptureAccess()
+                        self.permissions.show(.screen)
+                        if !self.permissions.helperScreenBlocked { self.evaluateScreenRecordingPermission() }
+                        return
+                    }
+                    #endif
                     if !self.terminating {
                         self.scheduleHelperRestart(after: helperRestartDelay)
                     }
@@ -613,7 +680,7 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
 
 @main
 private struct MonitorOSController {
-    static func main() {
+    @MainActor static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
 
         if arguments.count == 1 {
@@ -655,3 +722,34 @@ private struct MonitorOSController {
         application.run()
     }
 }
+
+#if MONITOROS_VIDEO_ONLY
+extension ControllerDelegate: @preconcurrency OSSystemExtensionRequestDelegate {
+    @objc func installCamera() {
+        let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: "com.monitorOS.controller.camera", queue: .main)
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties,
+                 withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+
+    func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        cameraNotice(String(localized: "Allow the ACV camera extension in System Settings."))
+    }
+
+    func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        cameraNotice(String(localized: "Reconnect after activation. macOS may require a restart."))
+    }
+
+    func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        cameraNotice(error.localizedDescription)
+    }
+
+    private func cameraNotice(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = text
+        alert.runModal()
+    }
+}
+#endif

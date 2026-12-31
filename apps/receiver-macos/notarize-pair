@@ -25,3 +25,13 @@ for app in "ACV Receiver.app" ACV.app; do
 done
 ditto -c -k --keepParent "$out/ACV Receiver.app" "$out/ACV-Receiver-Intel.zip"
 ditto -c -k --keepParent "$out/ACV.app" "$out/ACV-Sender-AppleSilicon.zip"
+
+# Verify exactly what the other Mac will unpack.
+for archive in ACV-Receiver-Intel.zip ACV-Sender-AppleSilicon.zip; do
+    ditto -x -k "$out/$archive" "$tmp/check"
+done
+for app in "ACV Receiver.app" ACV.app; do
+    codesign --verify --strict --deep "$tmp/check/$app"
+    xcrun stapler validate "$tmp/check/$app"
+    spctl -a -t exec -vv "$tmp/check/$app"
+done

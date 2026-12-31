@@ -1,6 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+case "${1:-}" in
+    "") ;;
+    --notarize)
+        [[ "${APP_IDENTITY:-}" == "Developer ID Application:"* ]] || { echo "Set APP_IDENTITY for a notarized test build" >&2; exit 1; }
+        ;;
+    *) echo "Usage: $0 [--notarize]" >&2; exit 2 ;;
+esac
 version="$(../../scripts/version)"
 sparkle="$(./sparkle)"
 identity="${APP_IDENTITY:--}"
@@ -62,13 +69,13 @@ bundle() {
     plutil -replace CFBundleShortVersionString -string "$version" "$1/Contents/Info.plist"
 }
 sign() {
-    codesign "${signflags[@]}" "$1"
+    codesign "${signflags[@]}" "${@:2}" "$1"
     codesign --verify --strict --deep "$1"
 }
 bundle "$receiver" Info.plist receiver
 build . Receiver "$receiver/Contents/MacOS" --arch x86_64 "${updates[@]}"
 lipo -verify_arch x86_64 "$receiver/Contents/MacOS/Receiver"
-sign "$receiver"
+sign "$receiver" --entitlements Receiver.entitlements
 ditto -c -k --keepParent "$receiver" "$out/ACV-Receiver-Intel.zip"
 
 bundle "$sender" ../controller-macos/Packaging/Info.plist sender
@@ -77,8 +84,43 @@ plutil -replace NSLocalNetworkUsageDescription -string 'Find your iMac on Thunde
 plutil -replace NSBonjourServices -json '["_monitoros._tcp"]' "$sender/Contents/Info.plist"
 build ../helper-macos monitoros-helper "$sender/Contents/Helpers" -Xswiftc -DMONITOROS_VIDEO_ONLY
 build ../controller-macos monitoros-controller "$sender/Contents/MacOS" -Xswiftc -DMONITOROS_VIDEO_ONLY "${updates[@]}"
-sign "$sender/Contents/Helpers/monitoros-helper"
-sign "$sender"
+sign "$sender/Contents/Helpers/monitoros-helper" --identifier monitoros-helper
+if [[ "${ACV_CAMERA:-0}" == 1 ]]; then
+    ../camera-macos/build-camera "$sender/Contents/Library/SystemExtensions"
+    if [[ "$identity" != - ]]; then
+        cp "${ACV_SENDER_PROFILE:?Provide the sender provisioning profile}" "$sender/Contents/embedded.provisionprofile"
+    fi
+    team="${ACV_TEAM_ID:-HD35YQ72U4}"
+    cat > "$out/Sender.entitlements" <<PLIST
+<plist version="1.0"><dict>
+<key>com.apple.developer.system-extension.install</key><true/>
+<key>com.apple.application-identifier</key><string>$team.com.monitorOS.controller</string>
+<key>com.apple.developer.team-identifier</key><string>$team</string>
+</dict></plist>
+PLIST
+    sign "$sender" --entitlements "$out/Sender.entitlements"
+else
+    test ! -d "$sender/Contents/Library/SystemExtensions" || { echo "Use a separate MONITOROS_OUT for camera builds"; exit 1; }
+    sign "$sender"
+fi
 "$sender/Contents/Helpers/monitoros-helper" --self-test
 ditto -c -k --keepParent "$sender" "$out/ACV-Sender-AppleSilicon.zip"
 ./Localization/check "$receiver" "$sender"
+
+
+# Keep the app, receiver, and input helper identities stable across test updates.
+if [[ "${1:-}" == --notarize ]]; then
+    team="$(codesign -dv "$sender" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || exit 1
+    verify_identity() {
+        codesign --verify --strict -R="anchor apple generic and identifier \"$2\" and certificate leaf[subject.OU] = \"$team\"" "$1"
+    }
+    verify_identity "$sender" com.monitorOS.controller
+    verify_identity "$sender/Contents/Helpers/monitoros-helper" monitoros-helper
+    verify_identity "$receiver" com.monitorOS.receiver
+    ./notarize-pair "$out"
+elif [[ "$identity" == - ]]; then
+    echo "Ad hoc build. Installing over Developer ID apps can invalidate macOS permissions." >&2
+else
+    echo "Signed only. Use build-pair --notarize before transferring a test build." >&2
+fi

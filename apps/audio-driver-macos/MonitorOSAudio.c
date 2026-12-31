@@ -109,17 +109,40 @@ enum
 //	multiple devices were supported, this state would need to be encapsulated in one or more structs
 //	so that each object's state can be tracked individually.
 //	Note also that we share a single mutex across all objects to be thread safe for the same reason.
+#ifdef ACV_MICROPHONE
+#define kPlugIn_BundleID "com.monitorOS.microphone"
+#define kBox_UID "com.monitorOS.microphone.box"
+#define kDevice_UID "com.monitorOS.microphone.input"
+#define kDevice_ModelUID "com.monitorOS.microphone.model"
+#define ACV_SCOPE kAudioObjectPropertyScopeInput
+#define ACV_OTHER_SCOPE kAudioObjectPropertyScopeOutput
+#define ACV_IO kAudioServerPlugInIOOperationReadInput
+#define ACV_NAME "ACV iMac Microphone"
+#define ACV_STREAM_NAME "ACV iMac Microphone Input"
+#define ACV_GAIN 1.0
+#define ACV_TERMINAL kAudioStreamTerminalTypeMicrophone
+#define ACV_DIRECTION 1
+#else
 #define										kPlugIn_BundleID				"com.monitorOS.audio"
+#define										kBox_UID						"com.monitorOS.audio.box"
+#define										kDevice_UID						"com.monitorOS.audio.speakers"
+#define										kDevice_ModelUID				"com.monitorOS.audio.speakers.model"
+#define ACV_SCOPE kAudioObjectPropertyScopeOutput
+#define ACV_OTHER_SCOPE kAudioObjectPropertyScopeInput
+#define ACV_IO kAudioServerPlugInIOOperationWriteMix
+#define ACV_NAME "iMac Speakers"
+#define ACV_STREAM_NAME "iMac Speakers Output"
+#define ACV_GAIN 0.6
+#define ACV_TERMINAL kAudioStreamTerminalTypeSpeaker
+#define ACV_DIRECTION 0
+#endif
 static pthread_mutex_t						gPlugIn_StateMutex				= PTHREAD_MUTEX_INITIALIZER;
 static UInt32								gPlugIn_RefCount				= 0;
 static AudioServerPlugInHostRef				gPlugIn_Host					= NULL;
 
-#define										kBox_UID						"com.monitorOS.audio.box"
 static CFStringRef							gBox_Name						= NULL;
 static Boolean								gBox_Acquired					= true;
 
-#define										kDevice_UID						"com.monitorOS.audio.speakers"
-#define										kDevice_ModelUID				"com.monitorOS.audio.speakers.model"
 static pthread_mutex_t						gDevice_IOMutex					= PTHREAD_MUTEX_INITIALIZER;
 static const Float64						gDevice_SampleRate				= 48000.0;
 static UInt64								gDevice_IOIsRunning				= 0;
@@ -134,7 +157,7 @@ static bool									gStream_Output_IsActive			= true;
 
 static const Float32						kVolume_MinDB					= -96.0;
 static const Float32						kVolume_MaxDB					= 6.0;
-static Float32								gVolume_Output_Master_Value		= 0.6;
+static Float32								gVolume_Output_Master_Value		= ACV_GAIN;
 
 static bool									gMute_Output_Master_Value		= false;
 
@@ -175,6 +198,10 @@ static UInt64 MonitorOSAudio_FramesToNanos(UInt32 inFrames)
 {
     return ((UInt64)inFrames * 1000000000ULL) / 48000ULL;
 }
+
+#ifdef ACV_MICROPHONE
+#include "Microphone.h"
+#endif
 
 static void MonitorOSAudio_InitializeRelaySocket(void)
 {
@@ -576,7 +603,9 @@ static OSStatus	MonitorOSAudio_Initialize(AudioServerPlugInDriverRef inDriver, A
 		1000000000.0 * (Float64)theTimeBaseInfo.denom /
 		(Float64)theTimeBaseInfo.numer;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
+#ifndef ACV_MICROPHONE
 	MonitorOSAudio_InitializeRelaySocket();
+#endif
 	
 Done:
 	return theAnswer;
@@ -1824,6 +1853,9 @@ static Boolean	MonitorOSAudio_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 	//	property in the MonitorOSAudio_GetDevicePropertyData() method.
 	switch(inAddress->mSelector)
 	{
+#ifdef ACV_MICROPHONE
+        case ACV_PCM: case kAudioObjectPropertyCustomPropertyInfoList: return true;
+#endif
 		case kAudioObjectPropertyBaseClass:
 		case kAudioObjectPropertyClass:
 		case kAudioObjectPropertyOwner:
@@ -1853,7 +1885,7 @@ static Boolean	MonitorOSAudio_HasDeviceProperty(AudioServerPlugInDriverRef inDri
 		case kAudioDevicePropertySafetyOffset:
 		case kAudioDevicePropertyPreferredChannelsForStereo:
 		case kAudioDevicePropertyPreferredChannelLayout:
-			theAnswer = (inAddress->mScope == kAudioObjectPropertyScopeOutput);
+			theAnswer = (inAddress->mScope == ACV_SCOPE);
 			break;
 		
 		case kAudioObjectPropertyElementName:
@@ -1886,6 +1918,10 @@ static OSStatus	MonitorOSAudio_IsDevicePropertySettable(AudioServerPlugInDriverR
 	//	property in the MonitorOSAudio_GetDevicePropertyData() method.
 	switch(inAddress->mSelector)
 	{
+#ifdef ACV_MICROPHONE
+        case kAudioObjectPropertyCustomPropertyInfoList: *outIsSettable = false; return 0;
+        case ACV_PCM: *outIsSettable = true; return 0;
+#endif
 		case kAudioObjectPropertyBaseClass:
 		case kAudioObjectPropertyClass:
 		case kAudioObjectPropertyOwner:
@@ -1948,6 +1984,10 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyDataSize(AudioServerPlugInDriver
 	//	property in the MonitorOSAudio_GetDevicePropertyData() method.
 	switch(inAddress->mSelector)
 	{
+#ifdef ACV_MICROPHONE
+        case kAudioObjectPropertyCustomPropertyInfoList: *outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo); return 0;
+        case ACV_PCM: *outDataSize = sizeof(CFDataRef); return 0;
+#endif
 		case kAudioObjectPropertyBaseClass:
 			*outDataSize = sizeof(AudioClassID);
 			break;
@@ -1976,11 +2016,11 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyDataSize(AudioServerPlugInDriver
             switch(inAddress->mScope)
             {
                 case kAudioObjectPropertyScopeGlobal:
-                case kAudioObjectPropertyScopeOutput:
+                case ACV_SCOPE:
                     *outDataSize = 3 * sizeof(AudioObjectID);
                     break;
 
-                case kAudioObjectPropertyScopeInput:
+                case ACV_OTHER_SCOPE:
                 default:
                     *outDataSize = 0;
                     break;
@@ -2031,11 +2071,11 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyDataSize(AudioServerPlugInDriver
             switch(inAddress->mScope)
             {
                 case kAudioObjectPropertyScopeGlobal:
-                case kAudioObjectPropertyScopeOutput:
+                case ACV_SCOPE:
                     *outDataSize = sizeof(AudioObjectID);
                     break;
 
-                case kAudioObjectPropertyScopeInput:
+                case ACV_OTHER_SCOPE:
                 default:
                     *outDataSize = 0;
                     break;
@@ -2046,11 +2086,11 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyDataSize(AudioServerPlugInDriver
             switch(inAddress->mScope)
             {
                 case kAudioObjectPropertyScopeGlobal:
-                case kAudioObjectPropertyScopeOutput:
+                case ACV_SCOPE:
                     *outDataSize = 2 * sizeof(AudioObjectID);
                     break;
 
-                case kAudioObjectPropertyScopeInput:
+                case ACV_OTHER_SCOPE:
                 default:
                     *outDataSize = 0;
                     break;
@@ -2121,6 +2161,20 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyData(AudioServerPlugInDriverRef 
 	//	it is necessary to lock the state mutex.
 	switch(inAddress->mSelector)
 	{
+#ifdef ACV_MICROPHONE
+        case kAudioObjectPropertyCustomPropertyInfoList: {
+            AudioServerPlugInCustomPropertyInfo info = {ACV_PCM, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList, 0};
+            if (inDataSize < sizeof(info)) return kAudioHardwareBadPropertySizeError;
+            memcpy(outData, &info, sizeof(info));
+            *outDataSize = sizeof(info);
+            return 0;
+        }
+        case ACV_PCM:
+            if (inDataSize < sizeof(CFDataRef)) return kAudioHardwareBadPropertySizeError;
+            *(CFDataRef *)outData = CFDataCreate(NULL, NULL, 0);
+            *outDataSize = sizeof(CFDataRef);
+            return 0;
+#endif
 		case kAudioObjectPropertyBaseClass:
 			//	The base class for kAudioDeviceClassID is kAudioObjectClassID
 			FailWithAction(inDataSize < sizeof(AudioClassID), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetDevicePropertyData: not enough space for the return value of kAudioObjectPropertyBaseClass for the device");
@@ -2145,7 +2199,7 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyName:
 			//	This is the human readable name of the device.
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetDevicePropertyData: not enough space for the return value of kAudioObjectPropertyName for the device");
-			*((CFStringRef*)outData) = CFSTR("iMac Speakers");
+			*((CFStringRef*)outData) = CFSTR(ACV_NAME);
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			
@@ -2184,7 +2238,7 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyData(AudioServerPlugInDriverRef 
 		case kAudioObjectPropertyOwnedObjects:
             theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
             if((inAddress->mScope == kAudioObjectPropertyScopeGlobal) ||
-               (inAddress->mScope == kAudioObjectPropertyScopeOutput))
+               (inAddress->mScope == ACV_SCOPE))
             {
                 if(theNumberItemsToFetch > 3)
                 {
@@ -2331,7 +2385,7 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyData(AudioServerPlugInDriverRef 
 		case kAudioDevicePropertyStreams:
             theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
             if((inAddress->mScope == kAudioObjectPropertyScopeGlobal) ||
-               (inAddress->mScope == kAudioObjectPropertyScopeOutput))
+               (inAddress->mScope == ACV_SCOPE))
             {
                 if(theNumberItemsToFetch > 1)
                 {
@@ -2352,7 +2406,7 @@ static OSStatus	MonitorOSAudio_GetDevicePropertyData(AudioServerPlugInDriverRef 
         case kAudioObjectPropertyControlList:
             theNumberItemsToFetch = inDataSize / sizeof(AudioObjectID);
             if((inAddress->mScope == kAudioObjectPropertyScopeGlobal) ||
-               (inAddress->mScope == kAudioObjectPropertyScopeOutput))
+               (inAddress->mScope == ACV_SCOPE))
             {
                 if(theNumberItemsToFetch > 2)
                 {
@@ -2503,6 +2557,12 @@ static OSStatus	MonitorOSAudio_SetDevicePropertyData(AudioServerPlugInDriverRef 
 
 	switch(inAddress->mSelector)
 	{
+#ifdef ACV_MICROPHONE
+        case ACV_PCM:
+            if (inDataSize != sizeof(CFDataRef) || !inData) return kAudioHardwareBadPropertySizeError;
+            if (!ACVIsProducer(inClientProcessID)) return kAudioHardwareIllegalOperationError;
+            return micWrite(*(const CFDataRef *)inData);
+#endif
 		case kAudioDevicePropertyNominalSampleRate:
 			FailWithAction(inDataSize != sizeof(Float64), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_SetDevicePropertyData: wrong sample-rate size");
 			FailWithAction(*((const Float64*)inData) != 48000.0, theAnswer = kAudioHardwareIllegalOperationError, Done, "MonitorOSAudio_SetDevicePropertyData: sample rate must be 48000 Hz");
@@ -2677,7 +2737,7 @@ static OSStatus	MonitorOSAudio_GetStreamPropertyData(AudioServerPlugInDriverRef 
 
 		case kAudioObjectPropertyName:
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetStreamPropertyData: output buffer too small");
-			*((CFStringRef*)outData) = CFSTR("iMac Speakers Output");
+			*((CFStringRef*)outData) = CFSTR(ACV_STREAM_NAME);
 			*outDataSize = sizeof(CFStringRef);
 			break;
 
@@ -2691,13 +2751,13 @@ static OSStatus	MonitorOSAudio_GetStreamPropertyData(AudioServerPlugInDriverRef 
 
 		case kAudioStreamPropertyDirection:
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetStreamPropertyData: output buffer too small");
-			*((UInt32*)outData) = 0;
+			*((UInt32*)outData) = ACV_DIRECTION;
 			*outDataSize = sizeof(UInt32);
 			break;
 
 		case kAudioStreamPropertyTerminalType:
 			FailWithAction(inDataSize < sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetStreamPropertyData: output buffer too small");
-			*((UInt32*)outData) = kAudioStreamTerminalTypeSpeaker;
+			*((UInt32*)outData) = ACV_TERMINAL;
 			*outDataSize = sizeof(UInt32);
 			break;
 
@@ -3045,7 +3105,7 @@ static OSStatus	MonitorOSAudio_GetControlPropertyData(AudioServerPlugInDriverRef
 					break;
 				case kAudioControlPropertyScope:
 					FailWithAction(inDataSize < sizeof(AudioObjectPropertyScope), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetControlPropertyData: output buffer too small");
-					*((AudioObjectPropertyScope*)outData) = kAudioObjectPropertyScopeOutput;
+					*((AudioObjectPropertyScope*)outData) = ACV_SCOPE;
 					*outDataSize = sizeof(AudioObjectPropertyScope);
 					break;
 				case kAudioControlPropertyElement:
@@ -3120,7 +3180,7 @@ static OSStatus	MonitorOSAudio_GetControlPropertyData(AudioServerPlugInDriverRef
 					break;
 				case kAudioControlPropertyScope:
 					FailWithAction(inDataSize < sizeof(AudioObjectPropertyScope), theAnswer = kAudioHardwareBadPropertySizeError, Done, "MonitorOSAudio_GetControlPropertyData: output buffer too small");
-					*((AudioObjectPropertyScope*)outData) = kAudioObjectPropertyScopeOutput;
+					*((AudioObjectPropertyScope*)outData) = ACV_SCOPE;
 					*outDataSize = sizeof(AudioObjectPropertyScope);
 					break;
 				case kAudioControlPropertyElement:
@@ -3240,11 +3300,19 @@ static OSStatus	MonitorOSAudio_SetControlPropertyData(AudioServerPlugInDriverRef
 Done:
 	if((theAnswer == 0) && sendOutputVolume)
 	{
+#ifdef ACV_MICROPHONE
+        micGain = outputVolume;
+#else
 		MonitorOSAudio_SendOutputVolume(outputVolume);
+#endif
 	}
 	if((theAnswer == 0) && sendOutputMute)
 	{
+#ifdef ACV_MICROPHONE
+        micMuted = outputMuted;
+#else
 		MonitorOSAudio_SendOutputMute(outputMuted);
+#endif
 	}
 	return theAnswer;
 }
@@ -3279,6 +3347,11 @@ static OSStatus	MonitorOSAudio_StartIO(AudioServerPlugInDriverRef inDriver, Audi
 	{
 		//	We need to start the hardware, which in this case is just anchoring the time line.
 		gDevice_IOIsRunning = 1;
+#ifdef ACV_MICROPHONE
+        pthread_mutex_lock(&micLock);
+        available = 0;
+        pthread_mutex_unlock(&micLock);
+#endif
 		gDevice_NumberTimeStamps = 0;
 		gDevice_AnchorSampleTime = 0;
 		gDevice_AnchorHostTime = mach_absolute_time();
@@ -3409,7 +3482,7 @@ static OSStatus	MonitorOSAudio_WillDoIOOperation(AudioServerPlugInDriverRef inDr
 	bool willDoInPlace = true;
 	switch(inOperationID)
 	{
-		case kAudioServerPlugInIOOperationWriteMix:
+		case ACV_IO:
 			willDo = true;
 			willDoInPlace = true;
 			break;
@@ -3457,8 +3530,11 @@ static OSStatus	MonitorOSAudio_DoIOOperation(AudioServerPlugInDriverRef inDriver
 	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "MonitorOSAudio_DoIOOperation: bad device ID");
 	FailWithAction(inStreamObjectID != kObjectID_Stream_Output, theAnswer = kAudioHardwareBadObjectError, Done, "MonitorOSAudio_DoIOOperation: bad stream ID");
 
-	if(inOperationID == kAudioServerPlugInIOOperationWriteMix)
+	if(inOperationID == ACV_IO)
 	{
+#ifdef ACV_MICROPHONE
+        micRead(ioMainBuffer, inIOBufferFrameSize);
+#else
 		UInt64 outputHostTime = mach_absolute_time();
 		if((inIOCycleInfo != NULL) &&
 		   ((inIOCycleInfo->mOutputTime.mFlags &
@@ -3472,6 +3548,7 @@ static OSStatus	MonitorOSAudio_DoIOOperation(AudioServerPlugInDriverRef inDriver
 			ioMainBuffer,
 			outputHostTime
 		);
+#endif
 	}
 
 Done:

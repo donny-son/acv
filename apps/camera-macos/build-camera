@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+out="${1:-$PWD/dist}"
+team="${ACV_TEAM_ID:-HD35YQ72U4}"
+id="com.monitorOS.controller.camera"
+ext="$out/$id.systemextension"
+version="$(../../scripts/version)"
+mkdir -p "$ext/Contents/MacOS"
+swiftc -O -import-objc-header ../ACVProducer.h -Xcc "-DACV_TEAM_ID=\"$team\"" -target arm64-apple-macos13.0 main.swift -o "$ext/Contents/MacOS/ACVCamera"
+cat > "$ext/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>ACV iMac Camera</string>
+<key>CFBundleIdentifier</key><string>$id</string>
+<key>CFBundleExecutable</key><string>ACVCamera</string>
+<key>CFBundlePackageType</key><string>SYSX</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSSystemExtensionUsageDescription</key><string>Make your paired iMac camera available to Mac apps.</string>
+<key>CMIOExtension</key><dict>
+<key>CMIOExtensionMachServiceName</key><string>$team.$id</string>
+</dict></dict></plist>
+PLIST
+flags=(--force --sign "${APP_IDENTITY:--}" --options runtime)
+if [[ "${APP_IDENTITY:--}" != - ]]; then
+    cp "${ACV_CAMERA_PROFILE:?Provide the camera extension provisioning profile}" "$ext/Contents/embedded.provisionprofile"
+    flags+=(--timestamp)
+fi
+entitlements=$(mktemp)
+trap 'rm -f "$entitlements"' EXIT
+cat > "$entitlements" <<PLIST
+<plist version="1.0"><dict>
+<key>com.apple.security.app-sandbox</key><true/>
+<key>com.apple.application-identifier</key><string>$team.$id</string>
+<key>com.apple.developer.team-identifier</key><string>$team</string>
+<key>com.apple.security.application-groups</key><array><string>$team.$id</string></array>
+</dict></plist>
+PLIST
+codesign "${flags[@]}" --entitlements "$entitlements" "$ext"
+codesign --verify --strict "$ext"

@@ -16,6 +16,16 @@ On each computer, download its ZIP directly from the [latest stable release](htt
 
 If you have monitorOS 0.2.0, use **Check for Updates…** on both Macs to upgrade in place. ACV keeps the previous bundle IDs and update feeds. Both apps use [Sparkle](https://sparkle-project.org/) to check GitHub every four hours while running. Downloads happen in the background. Quit and reopen each app to finish a staged update, or choose **Check for Updates…** in the sender status menu and the receiver application menu. Use Control–Option–Esc on the receiver first to release remote input. The apps update independently. If you update one manually, check the other as well.
 
+## Permissions after an update
+
+Choose **Permissions…** from the sender’s two-display menu or from **ACV Receiver** on the iMac. On the iMac, release remote control with **Control–Option–Esc** first. Opening the running sender again from Finder also shows this window.
+
+- **Sending Mac** — Screen Recording is required for video. Accessibility lets the sender accept remote input. Allowing it does not approve a pairing request.
+- **iMac** — Accessibility forwards shortcuts. Input Monitoring supports Caps Lock tap and hold. The camera and microphone are optional. After granting access, select the sharing command again to start capture.
+- **Both Macs** — On macOS 15 or later the panel shows Local Network. Connected means the two Macs have established a session. When disconnected, check the cable and the app’s Local Network setting. macOS does not expose a general permission query for this setting.
+
+The panel rechecks while open. Choose **Allow** to ask macOS, or use the arrow or **Settings…** to open the matching pane. If a switch is already on, use **Show in Finder** to confirm the copy you are running, then try **Quit & Reopen**. If an old approval still blocks the app, expand **Still blocked after an update?** and select **Reset one permission…**. Confirm only the affected permission. This clears the previous decision for that bundle identifier, including older monitorOS copies. Grant access again and retry ⌘K for input. Do not reset working permissions as a routine update step.
+
 ## Build on the source Mac
 
 From the repository root with Xcode selected, run
@@ -25,6 +35,12 @@ apps/receiver-macos/build-pair
 ```
 
 The script produces a sender for the build Mac and a zipped Intel receiver in `apps/receiver-macos/dist`. Both are locally ad hoc signed. The script installs nothing, requires no audio driver and makes no login item. Use this pair independently of the original monitorOS installer. Quit any existing monitorOS sender first.
+
+For a test update on a Mac that already runs the signed release, keep the same Developer ID team and app identifiers. Ad hoc builds can invalidate existing grants. With the signing and notarization credentials described below configured, run this from the repository root to create a notarized pair without publishing.
+
+```sh
+MONITOROS_OUT="$PWD/apps/receiver-macos/dist/permissions" apps/receiver-macos/build-pair --notarize
+```
 
 ## Publish a stable release
 
@@ -70,3 +86,7 @@ macOS controls lid sleep. While the lid is closed on AC power, the sender reques
 - If discovery stalls, check `ifconfig bridge0` on both machines for an active link with an `inet6 fe80` address. On the source Mac, `dns-sd -B _monitoros._tcp local.` should show the receiver. Press Control-C to stop browsing.
 - Check `~/Library/Logs/monitorOS/helper.log` and `controller.log` in the same directory on the source Mac. Reconnect the cable and verify that the next session redraws the entire desktop.
 - The sender uses private virtual display APIs. OS updates can affect compatibility. Default video carries full-resolution luma and horizontally subsampled chroma (4:2:2). Fine colored edges may soften. Remote brightness is outside this build.
+
+## Development builds
+
+See [Testing iMac peripherals](PERIPHERALS.md) for the experimental keyboard mappings, speaker routing, native camera extension and microphone driver.

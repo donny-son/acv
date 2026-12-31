@@ -12,9 +12,11 @@ let package = Package(
             targets: ["MonitorOSController"]
         )
     ],
+    dependencies: [.package(path: "../input-link")],
     targets: [
         .executableTarget(
             name: "MonitorOSController",
+            dependencies: [.product(name: "InputLink", package: "input-link"), .product(name: "AccessUI", package: "input-link")],
             path: "Sources/MonitorOSController",
             linkerSettings: [
                 .linkedFramework("AppKit"),

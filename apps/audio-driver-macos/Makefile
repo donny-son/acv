@@ -35,3 +35,9 @@ verify: driver
 
 clean:
 	rm -rf "$(BUILD)"
+
+.PHONY: test-microphone
+test-microphone:
+	mkdir -p "$(BUILD)"
+	xcrun clang -std=c11 -fblocks -framework CoreAudio -framework CoreFoundation -framework Security TestMicrophone.c -o "$(BUILD)/test-microphone"
+	"$(BUILD)/test-microphone"
