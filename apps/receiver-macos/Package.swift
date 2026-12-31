@@ -7,6 +7,6 @@ let package = Package(
     dependencies: [.package(path: "../input-link")],
     targets: [
         .executableTarget(name: "Receiver", dependencies: [.product(name: "InputLink", package: "input-link")]),
-        .testTarget(name: "ReceiverTests", dependencies: ["Receiver"])
+        .testTarget(name: "ReceiverTests", dependencies: ["Receiver", .product(name: "InputLink", package: "input-link")])
     ]
 )

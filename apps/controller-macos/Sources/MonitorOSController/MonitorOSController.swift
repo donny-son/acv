@@ -140,6 +140,38 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
     #if MONITOROS_VIDEO_ONLY
     private var statusItem: NSStatusItem?
 
+    @objc private func switchStream(_ item: NSMenuItem) {
+        guard let key = item.representedObject as? String else { return }
+        let enabled = item.state != .on
+        UserDefaults.standard.set(enabled, forKey: key)
+        item.state = enabled ? .on : .off
+    }
+
+    @objc private func forgetInput() {
+        let task = Process()
+        task.executableURL = paths.helperURL
+        task.arguments = ["--forget-input"]
+        task.terminationHandler = { process in
+            DispatchQueue.main.async {
+                if process.terminationStatus == 0 {
+                    UserDefaults.standard.set(UUID().uuidString, forKey: "forgetRequest")
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "Could not remove the iMac from Keychain"
+                    alert.runModal()
+                }
+            }
+        }
+        do { try task.run() } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc private func login(_ item: NSMenuItem) {
+        do {
+            try performManagementAction(item.state == .on ? .unregister : .register)
+            item.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        } catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func showDesktopStatus() {
         var displays = [CGDirectDisplayID](repeating: 0, count: 32)
         var count: UInt32 = 0
@@ -183,6 +215,18 @@ private final class ControllerDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = "monitorOS · 5K sender"
         let menu = NSMenu()
         menu.addItem(withTitle: "monitorOS · Thunderbolt Bridge", action: nil, keyEquivalent: "")
+        UserDefaults.standard.set(false, forKey: "mirrorAudio")
+        for (name, key) in [("Full RGB · 4:4:4", "fullRGB"), ("Mirror System Audio to iMac", "mirrorAudio")] {
+            let option = menu.addItem(withTitle: name, action: #selector(switchStream(_:)), keyEquivalent: "")
+            option.target = self
+            option.representedObject = key
+            option.state = UserDefaults.standard.bool(forKey: key) ? .on : .off
+        }
+        menu.addItem(.separator())
+        let launch = menu.addItem(withTitle: "Open at Login", action: #selector(login(_:)), keyEquivalent: "")
+        launch.target = self
+        launch.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(withTitle: "Forget Paired iMac", action: #selector(forgetInput), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Clamshell & Input…", action: #selector(showDesktopStatus),
                      keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit monitorOS", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

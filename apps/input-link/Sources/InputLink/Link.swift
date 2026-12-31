@@ -10,10 +10,23 @@ public enum Kind: UInt8 {
 // Each record fits the existing 64-byte frame header. Only public keys travel
 // in cleartext. Fresh agreement per video session, separate keys per direction.
 public struct Pairing {
-    private let key = Curve25519.KeyAgreement.PrivateKey()
-    public init() {}
+    private let key: Curve25519.KeyAgreement.PrivateKey
+    private let challenge = SymmetricKey(size: .bits192).withUnsafeBytes { Data($0) }
+    private let pin: Data?
+    var identity: Data { key.rawRepresentation }
+    public init() {
+        key = Curve25519.KeyAgreement.PrivateKey()
+        pin = nil
+    }
+    init(identity: Data, pin: Data) throws {
+        key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: identity)
+        self.pin = pin
+    }
+
+    public var hasPin: Bool { pin != nil }
+    public func recognizes(_ channel: Channel) -> Bool { pin == channel.peer }
     public var hello: Data {
-        Data("MOSKEY01".utf8) + key.publicKey.rawRepresentation + Data(repeating: 0, count: 24)
+        Data("MOSKEY01".utf8) + key.publicKey.rawRepresentation + challenge
     }
 
     public func connect(_ hello: Data, sender: Bool) throws -> Channel {
@@ -30,7 +43,7 @@ public struct Pairing {
             stride(from: 0, to: 6, by: 2).map { String(format: "%02X%02X", raw[$0], raw[$0+1]) }
                 .joined(separator: " ")
         }
-        return Channel(code: code, tx: derive(sender ? "reply" : "events"),
+        return Channel(code: code, peer: peer.rawRepresentation, tx: derive(sender ? "reply" : "events"),
                        rx: derive(sender ? "events" : "reply"))
     }
 }
@@ -65,10 +78,12 @@ public struct Packet: Equatable {
 
 public final class Channel {
     public let code: String
+    public let peer: Data
     private let tx, rx: SymmetricKey
     private var sent: UInt64 = 0, received: UInt64 = 0
-    fileprivate init(code: String, tx: SymmetricKey, rx: SymmetricKey) {
+    fileprivate init(code: String, peer: Data, tx: SymmetricKey, rx: SymmetricKey) {
         self.code = code
+        self.peer = peer
         self.tx = tx
         self.rx = rx
     }

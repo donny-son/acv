@@ -1,5 +1,7 @@
 import XCTest
 import MetalKit
+import AVFoundation
+import InputLink
 import CoreVideo
 @testable import Receiver
 
@@ -33,6 +35,77 @@ final class ReceiverTests: XCTestCase {
         }
         var stream = VideoStream(fd: fds[0])
         try body(&stream)
+    }
+
+    func testCommandSpaceRoutesToMacAndReleaseStaysLocal() throws {
+        var keyboard = Keyboard()
+        let command = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: true))
+        command.type = .flagsChanged
+        command.flags = .maskCommand
+        let flags = CGEventFlags.maskCommand.rawValue
+        XCTAssertEqual(keyboard.route(.flagsChanged, command),
+                       .forward(Packet(.modifier, code: 55, clicks: 1, flags: flags)))
+        for down in [true, false] {
+            let space = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down))
+            space.flags = .maskCommand
+            XCTAssertEqual(keyboard.route(space.type, space),
+                           .forward(Packet(down ? .keyDown : .keyUp, code: 49, flags: flags)))
+        }
+        command.flags = []
+        XCTAssertEqual(keyboard.route(.flagsChanged, command), .forward(Packet(.modifier, code: 55)))
+        let escape = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
+        escape.flags = [.maskControl,.maskAlternate]
+        XCTAssertEqual(keyboard.route(.keyDown, escape), .release)
+    }
+
+    func testRGBAndInterleavedAudioRecords() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let pcm = [Float(0.5), -0.25, 0.75, Float.nan].withUnsafeBytes { Data($0) }
+        var data = Data("MOSPCM01".utf8) + words([16]) + Data(count: 52) + pcm
+        func rgb(_ size: Int, _ count: UInt32) -> Data {
+            Data("MOS5K002".utf8) + words([64,0,0,0,0,5120,2880,kCVPixelFormatType_32BGRA,
+                                          1,20480,0,UInt32(size),0,count])
+        }
+        let n = Region.screen.bytes * 2
+        data.append(rgb(n,0))
+        data.append(Data(count: n))
+        data.append(rgb(8,1))
+        data.append(words([0,0,2,1]))
+        let pixels = Data([0,0,255,255,255,0,0,255])
+        data.append(pixels)
+        guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Metal unavailable") }
+        let renderer = try Renderer(device: device)
+        var sound: AVAudioPCMBuffer?
+        try withStream(data) { stream in
+            stream.onAudio = { sound = Speakers.decode($0, format: format) }
+            try renderer.upload(&stream)
+            try renderer.upload(&stream)
+            XCTAssertTrue(stream.rgb)
+        }
+        let channels = try XCTUnwrap(sound?.floatChannelData)
+        XCTAssertEqual(channels[0][0], 0.5)
+        XCTAssertEqual(channels[1][0], 0.75)
+        XCTAssertEqual(channels[1][1], 0)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,
+            width: 5120, height: 2880, mipmapped: false)
+        desc.usage = .renderTarget
+        desc.storageMode = .private
+        let target = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].storeAction = .store
+        let draw = try XCTUnwrap(renderer.render(pass))
+        let output = try XCTUnwrap(device.makeBuffer(length: 256, options: .storageModeShared))
+        let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+        let copy = try XCTUnwrap(command.makeBlitCommandEncoder())
+        copy.copy(from: target, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(),
+                  sourceSize: .init(width: 2, height: 1, depth: 1), to: output,
+                  destinationOffset: 0, destinationBytesPerRow: 256, destinationBytesPerImage: 0)
+        copy.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        XCTAssertEqual(draw.status, .completed)
+        XCTAssertEqual(Data(bytes: output.contents(), count: 8), pixels)
     }
 
     func testRejectBadHeadersAndDeltaBeforeFullFrame() throws {

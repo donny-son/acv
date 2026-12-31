@@ -1,7 +1,23 @@
 import XCTest
-import InputLink
+@testable import InputLink
 
 final class LinkTests: XCTestCase {
+    func testSavedPairUsesFreshSessionKeys() throws {
+        let left = Pairing(), right = Pairing()
+        let first = try left.connect(right.hello, sender: true)
+        let receiver = try right.connect(left.hello, sender: false)
+        let sender = try Pairing(identity: left.identity, pin: first.peer)
+        let imac = try Pairing(identity: right.identity, pin: receiver.peer)
+        let second = try sender.connect(imac.hello, sender: true)
+        let client = try imac.connect(sender.hello, sender: false)
+        XCTAssertTrue(sender.recognizes(second))
+        XCTAssertTrue(imac.recognizes(client))
+        XCTAssertFalse(sender.recognizes(try sender.connect(Pairing().hello, sender: true)))
+        XCTAssertNotEqual(left.hello, sender.hello)
+        XCTAssertThrowsError(try second.open(receiver.seal(Packet(.heartbeat))))
+        XCTAssertEqual(try second.open(client.seal(Packet(.heartbeat))).kind, .heartbeat)
+    }
+
     func testPairedSession() throws {
         let mac = Pairing(), imac = Pairing()
         let host = try mac.connect(imac.hello, sender: true)

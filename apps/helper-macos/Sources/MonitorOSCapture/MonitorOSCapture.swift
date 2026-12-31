@@ -601,8 +601,10 @@ private final class TcpFrameSender: @unchecked Sendable {
     }
     private let yuv422Converter: YUV422Converter
     private let deltaStorage: UnsafeMutableRawPointer
+    private let rgb: Bool
 
-    init(target: String) throws {
+    init(target: String, rgb: Bool) throws {
+        self.rgb = rgb
         yuv422Converter = try YUV422Converter()
         socketFD = try Self.connectSocket(to: target)
 
@@ -628,7 +630,7 @@ private final class TcpFrameSender: @unchecked Sendable {
         }
 
         deltaStorage = UnsafeMutableRawPointer.allocate(
-            byteCount: YUV422Converter.byteCount,
+            byteCount: YUV422Converter.byteCount * (rgb ? 2 : 1),
             alignment: 64
         )
     }
@@ -869,6 +871,9 @@ private final class TcpFrameSender: @unchecked Sendable {
             effectiveDecision = decision
         }
 
+        if rgb {
+            return try sendRGB(pixelBuffer, frameID: frameID, pts: ptsNanos, decision: effectiveDecision)
+        }
         let converter = yuv422Converter
         let conversionDamage = converter.conversionDamage(
             for: effectiveDecision
@@ -1028,6 +1033,69 @@ private final class TcpFrameSender: @unchecked Sendable {
         }
     }
 
+    // Use the original BGRA samples, including on deltas. YUV refinement
+    // would discard chroma-only changes that matter for colored text.
+    private func sendRGB(_ pixelBuffer: CVPixelBuffer, frameID: UInt64, pts: UInt64,
+                         decision: MonitorOSDamageDecision) throws -> FrameSendOutcome {
+        let start = DispatchTime.now().uptimeNanoseconds
+        let width = monitorOSFrameWidth, height = monitorOSFrameHeight
+        let regions: [MonitorOSDamageRegion]
+        let full: Bool
+        switch decision.damage {
+        case .full:
+            full = true
+            regions = [.init(x: 0, y: 0, width: width, height: height)]
+        case .regions(let updates):
+            guard !updates.isEmpty else { return .unchanged(candidatePixels: 0) }
+            full = false
+            regions = updates
+        }
+        let rectCount = full ? 0 : regions.count
+        var table = [UInt8](repeating: 0, count: rectCount * 16)
+        var bytes = 0
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else {
+            throw MonitorOSCaptureError("Cannot lock RGB frame")
+        }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let source = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            throw MonitorOSCaptureError("Missing RGB pixels")
+        }
+        let stride = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let direct = full && stride == width * 4
+        for (i, r) in regions.enumerated() {
+            guard bytes + r.pixelCount * 4 <= width * height * 4 else {
+                throw MonitorOSCaptureError("Oversized RGB update")
+            }
+            if !full {
+                for (j, value) in [r.x, r.y, r.width, r.height].enumerated() {
+                    putUInt32(UInt32(value), into: &table, at: i * 16 + j * 4)
+                }
+            }
+            if !direct {
+                for row in r.y..<(r.y+r.height) {
+                    (deltaStorage + bytes).copyMemory(from: source + row * stride + r.x * 4, byteCount: r.width * 4)
+                    bytes += r.width * 4
+                }
+            } else { bytes = width * height * 4 }
+        }
+        let header = try makeHeader(frameID: frameID, ptsNanos: pts, fourCC: kCVPixelFormatType_32BGRA,
+                                    planeCount: 1, stride0: width * 4, stride1: 0,
+                                    size0: bytes, size1: 0, rectCount: rectCount)
+        let packed = DispatchTime.now().uptimeNanoseconds
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        try sendHeader(header)
+        if !full { try sendBytes(table) }
+        try sendAll(direct ? source : deltaStorage, count: bytes)
+        let end = DispatchTime.now().uptimeNanoseconds
+        return .sent(FrameSendResult(payloadBytes: bytes + table.count,
+            sendDurationSeconds: Double(end - packed) / 1e9, conversionDurationSeconds: nil,
+            packingDurationSeconds: Double(packed - start) / 1e9, isFullFrame: full, rectCount: rectCount,
+            decision: decision, refinementDurationSeconds: 0, refinementApplied: false,
+            refinementChangedPairCount: 0, refinementChangedWireByteCount: 0,
+            refinementMeanWireByteDelta: 0, refinementMaxWireByteDelta: 0))
+    }
+
     private func makeHeader(
         frameID: UInt64,
         ptsNanos: UInt64,
@@ -1165,6 +1233,19 @@ public final class MonitorOSAsyncFrameTransport: @unchecked Sendable {
     public var videoSocket: Int32 { sender.socketFD }
     private let replies = DispatchQueue(label: "org.monitoros.input.replies")
 
+    private let audioCapacity = DispatchSemaphore(value: 8)
+    public func sendAudio(_ payload: Data) {
+        guard !payload.isEmpty, payload.count <= 32768, payload.count % 8 == 0,
+              audioCapacity.wait(timeout: .now()) == .success else { return }
+        replies.async { [sender, audioCapacity] in
+            defer { audioCapacity.signal() }
+            var header = Data("MOSPCM01".utf8)
+            withUnsafeBytes(of: UInt32(payload.count).bigEndian) { header.append(contentsOf: $0) }
+            header.append(Data(repeating: 0, count: 52))
+            sender.reply(header + payload)
+        }
+    }
+
     public func sendInputReply(_ record: Data) {
         precondition(record.count == 64)
         replies.async { [sender] in sender.reply(Data("MOSINP01".utf8) + record) }
@@ -1190,8 +1271,8 @@ public final class MonitorOSAsyncFrameTransport: @unchecked Sendable {
     private var refinementChangedWireBytes: UInt64 = 0
     private var transportError: String?
 
-    public init(target: String) throws {
-        sender = try TcpFrameSender(target: target)
+    public init(target: String, rgb: Bool = false) throws {
+        sender = try TcpFrameSender(target: target, rgb: rgb)
     }
 
     public var error: String? {

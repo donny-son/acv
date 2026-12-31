@@ -13,6 +13,9 @@ final class DesktopSession: NSObject {
     private var path: ReturnPath?
     private var channel: Channel?
     private var approved = false
+    private var pairing: Pairing?
+    private let trust = Remembered(sender: true)
+    private let remember = NSButton(checkboxWithTitle: "Remember this iMac on both computers", target: nil, action: nil)
     private var panel: NSPanel?
     private var keys = Set<UInt8>()
     private var buttons = Set<UInt8>()
@@ -90,11 +93,15 @@ final class DesktopSession: NSObject {
                 guard panel == nil else { return }
                 releaseAll()
                 approved = false
-                let pairing = Pairing()
+                let pairing = trust.load() ?? Pairing()
+                self.pairing = pairing
                 let link = try pairing.connect(data, sender: true)
                 channel = link
                 transport.sendInputReply(pairing.hello)
-                showRequest(link.code)
+                if pairing.recognizes(link), CGPreflightPostEventAccess() {
+                    // Input still requires a valid authenticated record under this session's fresh key.
+                    reply(true, saved: true)
+                } else { showRequest(link.code) }
                 return
             }
             guard approved, let channel else { return }
@@ -112,22 +119,24 @@ final class DesktopSession: NSObject {
     }
 
     private func showRequest(_ code: String) {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 180),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 212),
                             styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = "monitorOS · Allow iMac control?"
         panel.level = .floating
         panel.hidesOnDeactivate = false
         let text = NSTextField(wrappingLabelWithString:
             "Allow keyboard and mouse control only if you started pairing and the iMac shows this same code.")
-        text.frame = NSRect(x: 24, y: 109, width: 372, height: 50)
+        text.frame = NSRect(x: 24, y: 143, width: 372, height: 50)
         let label = NSTextField(labelWithString: code)
         label.font = .monospacedSystemFont(ofSize: 23, weight: .medium)
-        label.frame = NSRect(x: 24, y: 69, width: 372, height: 34)
+        label.frame = NSRect(x: 24, y: 103, width: 372, height: 34)
         let deny = NSButton(title: "Deny", target: self, action: #selector(denyControl))
         let allow = NSButton(title: "Allow Control", target: self, action: #selector(allowControl))
         deny.frame = NSRect(x: 154, y: 18, width: 100, height: 34)
         allow.frame = NSRect(x: 254, y: 18, width: 146, height: 34)
-        for view in [text, label, deny, allow] { panel.contentView?.addSubview(view) }
+        remember.state = .off
+        remember.frame = NSRect(x: 24, y: 64, width: 375, height: 28)
+        for view in [text, label, deny, allow, remember] { panel.contentView?.addSubview(view) }
         self.panel = panel
         panel.center()
         NSApp.activate(ignoringOtherApps: true)
@@ -139,14 +148,19 @@ final class DesktopSession: NSObject {
 
     @objc private func denyControl() { reply(false) }
     @objc private func allowControl() {
-        reply(CGPreflightPostEventAccess() || CGRequestPostEventAccess())
+        let allow = CGPreflightPostEventAccess() || CGRequestPostEventAccess()
+        var saved = false
+        if allow, remember.state == .on, let pairing, let channel {
+            saved = trust.save(pairing, peer: channel.peer)
+        }
+        reply(allow, saved: saved)
     }
 
-    private func reply(_ allow: Bool) {
+    private func reply(_ allow: Bool, saved: Bool = false) {
         panel?.orderOut(nil)
         panel = nil
         approved = allow
-        if let data = try? channel?.seal(Packet(allow ? .ready : .pause)) {
+        if let data = try? channel?.seal(Packet(allow ? .ready : .pause, code: saved ? 1 : 0)) {
             transport.sendInputReply(data)
         }
     }

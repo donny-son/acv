@@ -3,11 +3,13 @@ import MetalKit
 final class Renderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     let queue: MTLCommandQueue
-    let texture: MTLTexture
+    private var texture: MTLTexture
+    private let textureLock = NSLock()
     let pipeline: MTLRenderPipelineState
     private let buffers: [MTLBuffer]
     private let slots = DispatchSemaphore(value: 2)
     private var slot = 0
+    let statistics = Statistics()
     var visible = false
 
     private static let source = """
@@ -24,6 +26,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         float2 pixel = (pos.xy - (size - native * scale) * 0.5) / scale;
         if (any(pixel < 0) || any(pixel >= native)) return float4(0,0,0,1);
         uint2 p = uint2(pixel);
+        if (pairs.get_width() == 5120) return float4(pairs.read(p).rgb, 1);
         float4 pair = pairs.read(uint2(p.x / 2, p.y));
         float y = (p.x & 1) ? pair.b : pair.r;
         float u = pair.g - 0.5, v = pair.a - 0.5;
@@ -42,7 +45,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         self.texture = texture
         self.queue = queue
         buffers = try (0..<2).map { _ in
-            guard let buffer = device.makeBuffer(length: Region.screen.bytes, options: .storageModeShared)
+            guard let buffer = device.makeBuffer(length: Region.screen.bytes * 2, options: .storageModeShared)
             else { throw Failure("Cannot allocate video buffers") }
             return buffer
         }
@@ -62,19 +65,35 @@ final class Renderer: NSObject, MTKViewDelegate {
         let buffer = buffers[slot]
         do {
             let regions = try stream.next(into: .init(start: buffer.contents(), count: buffer.length))
+            let factor = stream.rgb ? 2 : 1
+            let target: MTLTexture
+            if texture.width == 2560 * factor { target = texture }
+            else {
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: stream.rgb ? .bgra8Unorm : .rgba8Unorm,
+                    width: 2560 * factor, height: 2880, mipmapped: false)
+                desc.storageMode = .private
+                desc.usage = .shaderRead
+                guard let replacement = device.makeTexture(descriptor: desc) else {
+                    throw Failure("Cannot allocate display texture")
+                }
+                target = replacement
+            }
             guard let command = queue.makeCommandBuffer(), let blit = command.makeBlitCommandEncoder()
             else { throw Failure("Cannot upload video") }
             var offset = 0
             for r in regions {
-                blit.copy(from: buffer, sourceOffset: offset, sourceBytesPerRow: r.width * 2,
-                          sourceBytesPerImage: 0, sourceSize: .init(width: r.width/2, height: r.height, depth: 1),
-                          to: texture, destinationSlice: 0, destinationLevel: 0,
-                          destinationOrigin: .init(x: r.x/2, y: r.y, z: 0))
-                offset += r.bytes
+                blit.copy(from: buffer, sourceOffset: offset, sourceBytesPerRow: r.width * 2 * factor,
+                          sourceBytesPerImage: 0, sourceSize: .init(width: r.width * factor/2, height: r.height, depth: 1),
+                          to: target, destinationSlice: 0, destinationLevel: 0,
+                          destinationOrigin: .init(x: r.x * factor/2, y: r.y, z: 0))
+                offset += r.bytes * factor
             }
             blit.endEncoding()
             command.addCompletedHandler { [slots] _ in slots.signal() }
             command.commit()
+            textureLock.withLock { texture = target }
+            statistics.frame(stream)
             slot = 1 - slot
         } catch {
             slots.signal()
@@ -88,11 +107,11 @@ final class Renderer: NSObject, MTKViewDelegate {
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         var size = SIMD2<Float>(Float(target.width), Float(target.height))
         encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentTexture(texture, index: 0)
+        encoder.setFragmentTexture(textureLock.withLock { texture }, index: 0)
         encoder.setFragmentBytes(&size, length: MemoryLayout.size(ofValue: size), index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
-        if let drawable { command.present(drawable) }
+        if let drawable { statistics.track(drawable); command.present(drawable) }
         command.commit()
         return command
     }

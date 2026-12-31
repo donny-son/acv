@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -16,6 +17,10 @@ struct Region: Equatable {
 struct VideoStream {
     let fd: Int32
     private var initialized = false
+    private(set) var rgb = false
+    private(set) var videoBytes = 0
+    private(set) var headerTime = 0.0
+    var onAudio: ((Data) -> Void)?
     var onReply: ((Data) -> Void)?
     init(fd: Int32) { self.fd = fd }
 
@@ -37,16 +42,29 @@ struct VideoStream {
 
     mutating func next(into buffer: UnsafeMutableRawBufferPointer) throws -> [Region] {
         var h = try words(16)
-        while let onReply, h[0] == 0x4d4f5349, h[1] == 0x4e503031 {
+        while true {
+            if h[0] == 0x4d4f5350 && h[1] == 0x434d3031 {
+                let n = h[2]
+                guard n > 0, n <= 32768, n % 8 == 0 else { throw Failure("Invalid audio record") }
+                var data = Data(count: n)
+                try data.withUnsafeMutableBytes { try read($0.baseAddress!, n) }
+                onAudio?(data)
+                h = try words(16)
+                continue
+            }
+            guard let onReply, h[0] == 0x4d4f5349, h[1] == 0x4e503031 else { break }
             let payload = Array(h.dropFirst(2)) + (try words(2))
             let record = payload.map { UInt32($0).bigEndian }.withUnsafeBytes { Data($0) }
             onReply(record)
             h = try words(16)
         }
+        headerTime = CACurrentMediaTime()
         let size = h[13], count = h[15]
+        let nextRGB = h[9] == 0x42475241
+        let factor = nextRGB ? 2 : 1
         guard h[0...2] == [0x4d4f5335, 0x4b303032, 64],
-              h[7...12] == [5120, 2880, 0x79757666, 1, 10240, 0],
-              h[14] == 0, size > 0, size <= Region.screen.bytes,
+              h[7...12] == [5120, 2880, nextRGB ? 0x42475241 : 0x79757666, 1, 10240 * factor, 0],
+              h[14] == 0, size > 0, size <= Region.screen.bytes * factor,
               size <= buffer.count, count <= 64 else {
             throw Failure("Invalid 5K video header")
         }
@@ -54,7 +72,7 @@ struct VideoStream {
         if count == 0 {
             regions = [.screen]
         } else {
-            guard initialized else { throw Failure("Missing initial full frame") }
+            guard initialized, nextRGB == rgb else { throw Failure("Missing initial full frame") }
             let table = try words(count * 4)
             for i in stride(from: 0, to: table.count, by: 4) {
                 let r = Region(x: table[i], y: table[i+1], width: table[i+2], height: table[i+3])
@@ -66,10 +84,12 @@ struct VideoStream {
                 regions.append(r)
             }
         }
-        guard regions.reduce(0, { $0 + $1.bytes }) == size else {
+        guard regions.reduce(0, { $0 + $1.bytes }) * factor == size else {
             throw Failure("Incorrect video payload length")
         }
         try read(buffer.baseAddress!, size)
+        rgb = nextRGB
+        videoBytes = 64 + count * 16 + size
         initialized = true
         return regions
     }

@@ -7,6 +7,7 @@ import Foundation
 import Network
 import ScreenCaptureKit
 import MonitorOSCapture
+import InputLink
 
 private let helperDisplayVendorID: UInt32 = 0x0610
 private let helperDisplayProductID: UInt32 = 0xAE11
@@ -445,7 +446,16 @@ private func runSession(
     let display = try await displayController.displayForSession()
 
     print("monitorOS Helper: connecting to \(target)")
-    let transport = try MonitorOSAsyncFrameTransport(target: target)
+    #if MONITOROS_VIDEO_ONLY
+    let preferences = UserDefaults(suiteName: "com.monitorOS.controller")!
+    let revocation = preferences.string(forKey: "forgetRequest")
+    let rgb = preferences.bool(forKey: "fullRGB")
+    let audio = preferences.bool(forKey: "mirrorAudio")
+    var nextCheck = 0.0
+    #else
+    let rgb = false, audio = false
+    #endif
+    let transport = try MonitorOSAsyncFrameTransport(target: target, rgb: rgb)
     print("monitorOS Helper: transport connected")
 
     #if MONITOROS_VIDEO_ONLY
@@ -504,7 +514,12 @@ private func runSession(
     configuration.minimumFrameInterval = CMTime(value: 1, timescale: 120)
     configuration.queueDepth = 3
     configuration.showsCursor = true
-    configuration.capturesAudio = false
+    configuration.capturesAudio = audio
+    if audio {
+        configuration.sampleRate = 48000
+        configuration.channelCount = 2
+        configuration.excludesCurrentProcessAudio = true
+    }
 
     let output = HelperVideoOutput(transport: transport)
     let callbackQueue = DispatchQueue(
@@ -523,14 +538,30 @@ private func runSession(
         sampleHandlerQueue: callbackQueue
     )
 
+    #if MONITOROS_VIDEO_ONLY
+    let speakers = SpeakerCapture(transport: transport)
+    if audio {
+        try stream.addStreamOutput(speakers, type: .audio, sampleHandlerQueue: speakers.queue)
+    }
+    defer { withExtendedLifetime(speakers) {} }
+    #endif
     try await stream.startCapture()
     print(
-        "monitorOS Helper: streaming packed 4:2:2/yuvf with cursor enabled"
+        "monitorOS Helper: streaming \(rgb ? "RGB" : "4:2:2") audio=\(audio) with cursor enabled"
     )
 
     var sessionEndReason: String?
     while transport.error == nil {
         #if MONITOROS_VIDEO_ONLY
+        if ProcessInfo.processInfo.systemUptime >= nextCheck {
+            nextCheck = ProcessInfo.processInfo.systemUptime + 1
+            let revoked = revocation != preferences.string(forKey: "forgetRequest")
+            if revoked || rgb != preferences.bool(forKey: "fullRGB") ||
+                audio != preferences.bool(forKey: "mirrorAudio") {
+                sessionEndReason = "desktop preferences changed"
+                break
+            }
+        }
         if desktop.reconnect {
             sessionEndReason = "desktop session changed"
             break
@@ -680,6 +711,11 @@ private func selfTest(_ options: Options) -> Bool {
 struct MonitorOSHelper {
     @MainActor
     static func main() {
+        #if MONITOROS_VIDEO_ONLY
+        if Array(CommandLine.arguments.dropFirst()) == ["--forget-input"] {
+            exit(Remembered(sender: true).forget() ? 0 : 1)
+        }
+        #endif
         let options: Options
 
         do {

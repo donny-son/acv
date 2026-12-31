@@ -1,6 +1,7 @@
 import AppKit
 import MetalKit
 import InputLink
+import ServiceManagement
 
 @main
 final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -9,6 +10,7 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var video: MTKView!
     private var renderer: Renderer!
     private let message = NSTextField(labelWithString: "Looking for Thunderbolt Bridge…")
+    private let stats = NSTextField(labelWithString: "")
     private var activity: NSObjectProtocol?
 
     @MainActor static func main() {
@@ -28,6 +30,11 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         keyEquivalent: "i").target = self
         actions.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
                         keyEquivalent: "f").keyEquivalentModifierMask = [.command, .control]
+        actions.addItem(withTitle: "Live Performance", action: #selector(toggleStats(_:)),
+                        keyEquivalent: "p").target = self
+        let login = actions.addItem(withTitle: "Open at Login", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+        login.target = self
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         actions.addItem(withTitle: "Quit Receiver", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         NSApp.mainMenu = menu
         do {
@@ -73,6 +80,22 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             message.centerYAnchor.constraint(equalTo: content.centerYAnchor),
             message.widthAnchor.constraint(equalTo: content.widthAnchor, multiplier: 0.9)
         ])
+        stats.isHidden = true
+        stats.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+        stats.textColor = .white
+        stats.drawsBackground = true
+        stats.backgroundColor = .black.withAlphaComponent(0.84)
+        stats.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stats)
+        NSLayoutConstraint.activate([
+            stats.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            stats.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            stats.heightAnchor.constraint(equalToConstant: 26)
+        ])
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.stats.stringValue = self.renderer.statistics.sample()
+        }
         input = Input(window: window, view: video, menu: actions)
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -88,11 +111,25 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func toggleStats(_ item: NSMenuItem) {
+        stats.isHidden.toggle()
+        item.state = stats.isHidden ? .off : .on
+    }
+
+    @objc private func toggleLogin(_ item: NSMenuItem) {
+        do {
+            let service = SMAppService.mainApp
+            if item.state == .on { try service.unregister() } else { try service.register() }
+            item.state = service.status == .enabled ? .on : .off
+            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
     @objc private func showInfo() {
         let size = video.drawableSize
         let native = size == CGSize(width: 5120, height: 2880)
         let alert = NSAlert()
-        alert.messageText = renderer.visible ? "5K video · 4:2:2" : "Waiting for video"
+        alert.messageText = renderer.visible ? "5K video · " + renderer.statistics.format : "Waiting for video"
         alert.informativeText = "Metal output is \(Int(size.width)) × \(Int(size.height)) pixels. " +
             (native ? "The video maps one-to-one to the drawable." :
                 "For native output, enter full screen and use the default Retina display setting.")
@@ -133,6 +170,12 @@ final class ReceiverApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     defer { attach(nil) }
                     var stream = VideoStream(fd: fd)
                     stream.onReply = reply
+                    let speakers = Speakers()
+                    defer { speakers.stop() }
+                    stream.onAudio = { data in
+                        renderer.statistics.sound(data.count)
+                        speakers.play(data)
+                    }
                     while true {
                         try autoreleasepool { try renderer.upload(&stream) }
                         notify(nil)

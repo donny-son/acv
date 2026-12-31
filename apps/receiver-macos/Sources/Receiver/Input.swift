@@ -1,7 +1,7 @@
 import AppKit
 import InputLink
 
-// Only events delivered to this app's key window are eligible for forwarding.
+// Capture shortcuts only during explicit control with the receiver in front.
 @MainActor
 final class Input: NSObject {
     private let window: NSWindow
@@ -9,12 +9,15 @@ final class Input: NSObject {
     private let banner = NSTextField(labelWithString: "")
     private var path: ReturnPath?
     private var pairing: Pairing?
+    private let trust = Remembered(sender: false)
     private var channel: Channel?
     private var authorized = false
     private var active = false
     private var monitor: Any?
+    private var keyboardTap: CFMachPort?
+    private var keyboardSource: CFRunLoopSource?
     private var timer: Timer?
-    private var modifiers = Set<UInt8>()
+    private var keys = Keyboard()
     private var generation = 0
 
     init(window: NSWindow, view: NSView, menu: NSMenu) {
@@ -38,6 +41,7 @@ final class Input: NSObject {
         ])
         menu.insertItem(withTitle: "Pair or Resume Input", action: #selector(toggle),
                         keyEquivalent: "k", at: 0).target = self
+        menu.addItem(withTitle: "Forget Paired Mac", action: #selector(forget), keyEquivalent: "").target = self
         NotificationCenter.default.addObserver(self, selector: #selector(pause),
             name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(pause),
@@ -56,7 +60,17 @@ final class Input: NSObject {
         generation += 1
     }
 
+    @objc private func forget() {
+        pause()
+        guard trust.forget() else { show("Could not delete the Keychain item."); return }
+        authorized = false
+        pairing = nil
+        channel = nil
+        show("Pairing removed. Press ⌘K to pair again.")
+    }
+
     func hint() {
+        if let saved = trust.load(), path != nil { begin(saved); return }
         if path != nil && !active && pairing == nil { show("Press ⌘K here to pair the iMac keyboard and mouse") }
     }
 
@@ -73,11 +87,15 @@ final class Input: NSObject {
     }
 
     @objc private func toggle() {
-        guard let path, !view.isHidden else { show("Connect the 5K display first."); return }
+        guard path != nil, !view.isHidden else { show("Connect the 5K display first."); return }
         if active { pause(); return }
         if authorized { start(); return }
         guard pairing == nil else { return }
-        let key = Pairing()
+        begin(trust.load() ?? Pairing())
+    }
+
+    private func begin(_ key: Pairing) {
+        guard let path else { return }
         pairing = key
         show("Waiting for the MacBook…", persistent: true)
         do { try path.sendRecord(key.hello) } catch { attach(nil); return }
@@ -93,6 +111,11 @@ final class Input: NSObject {
         do {
             if record.starts(with: "MOSKEY01".utf8) {
                 let link = try pairing.connect(record, sender: false)
+                guard !pairing.hasPin || pairing.recognizes(link) else {
+                    self.pairing = nil
+                    show("Mac identity changed. Verify the Mac before choosing Forget Paired Mac.", persistent: true)
+                    return
+                }
                 channel = link
                 show("Compare on MacBook   " + link.code + "   ·   Approve only if identical", persistent: true)
             } else if let channel {
@@ -100,7 +123,12 @@ final class Input: NSObject {
                 self.pairing = nil
                 authorized = result.kind == .ready
                 if authorized {
-                    show("Paired. Press ⌘K to control the MacBook. Control–Option–Esc releases input.", persistent: true)
+                    if result.code == 1 && !pairing.recognizes(channel) &&
+                        !trust.save(pairing, peer: channel.peer) {
+                        show("Paired for this session. Keychain save failed. Press ⌘K to start.")
+                    } else {
+                        show("Paired · ⌘K to control the MacBook · Control–Option–Esc to release")
+                    }
                 } else {
                     show("Control unavailable. Check Accessibility on the MacBook, then press ⌘K.", persistent: true)
                 }
@@ -111,12 +139,57 @@ final class Input: NSObject {
         }
     }
 
+    // Session head runs before the system shortcut dispatcher. An AppKit
+    // local monitor alone never receives shortcuts like Command-Space.
+    private func installKeyboard() -> Bool {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        guard AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary) else { return false }
+        let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
+            $0 | (CGEventMask(1) << $1.rawValue)
+        }
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                let input = Unmanaged<Input>.fromOpaque(context).takeUnretainedValue()
+                let consumed = MainActor.assumeIsolated { input.keyboard(type, event) }
+                return consumed ? nil : Unmanaged.passUnretained(event)
+            }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        guard let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+            CFMachPortInvalidate(tap)
+            return false
+        }
+        keyboardTap = tap
+        keyboardSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return true
+    }
+
+    private func keyboard(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        guard active, NSApp.isActive, window.isKeyWindow, window.attachedSheet == nil,
+              type != .tapDisabledByTimeout, type != .tapDisabledByUserInput else {
+            pause()
+            return false
+        }
+        switch keys.route(type, event) {
+        case .local: return false
+        case .release: pause()
+        case .consume: break
+        case .forward(let packet): send(packet)
+        }
+        return true
+    }
+
     private func start() {
         guard window.isKeyWindow, !active, authorized, window.attachedSheet == nil else { return }
+        guard installKeyboard() else {
+            show("Allow Receiver in Accessibility on this iMac, then press ⌘K again.", persistent: true)
+            return
+        }
         active = true
         show("Controlling MacBook   ·   Control–Option–Esc to release")
         NSCursor.hide()
-        let mask: NSEvent.EventTypeMask = [.keyDown,.keyUp,.flagsChanged,.mouseMoved,.scrollWheel,
+        let mask: NSEvent.EventTypeMask = [.mouseMoved,.scrollWheel,
             .leftMouseDown,.leftMouseUp,.leftMouseDragged,.rightMouseDown,.rightMouseUp,
             .rightMouseDragged,.otherMouseDown,.otherMouseUp,.otherMouseDragged]
         monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
@@ -134,11 +207,16 @@ final class Input: NSObject {
     @objc func pause() {
         guard active else { return }
         active = false
+        if let keyboardTap { CGEvent.tapEnable(tap: keyboardTap, enable: false) }
+        if let keyboardSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), keyboardSource, .commonModes) }
+        if let keyboardTap { CFMachPortInvalidate(keyboardTap) }
+        keyboardSource = nil
+        keyboardTap = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         timer?.invalidate()
         timer = nil
-        modifiers.removeAll()
+        keys = Keyboard()
         NSCursor.unhide()
         send(Packet(.pause))
         show("Local input   ·   ⌘K to resume")
@@ -158,34 +236,6 @@ final class Input: NSObject {
     private func forward(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags
         let raw = UInt64(flags.rawValue)
-        switch event.type {
-        case .keyDown, .keyUp, .flagsChanged:
-            if event.keyCode == 53 && flags.contains([.control,.option]) {
-                pause()
-                return true
-            }
-            guard event.keyCode < 128 else { return false }
-            let code = UInt8(event.keyCode)
-            if event.type == .flagsChanged {
-                let mask: NSEvent.ModifierFlags
-                switch code {
-                case 54,55: mask = .command
-                case 56,60: mask = .shift
-                case 58,61: mask = .option
-                case 59,62: mask = .control
-                case 63: mask = .function
-                default: return false
-                }
-                let down = flags.contains(mask) && !modifiers.contains(code)
-                if down { modifiers.insert(code) } else if modifiers.remove(code) == nil { return true }
-                send(Packet(.modifier, code: code, clicks: down ? 1 : 0, flags: raw))
-            } else {
-                send(Packet(event.type == .keyDown ? .keyDown : .keyUp,
-                            code: code, clicks: event.isARepeat ? 1 : 0, flags: raw))
-            }
-            return true
-        default: break
-        }
         let kind: Kind
         switch event.type {
         case .leftMouseDown,.rightMouseDown,.otherMouseDown: kind = .down
